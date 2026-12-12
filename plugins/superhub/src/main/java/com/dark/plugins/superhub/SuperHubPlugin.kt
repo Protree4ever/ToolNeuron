@@ -468,7 +468,7 @@ Text(item.content, style = MaterialTheme.typography.bodySmall, maxLines = 5, ove
 @Composable
 private fun WebSearchTab() {
 var searchQuery by remember { mutableStateOf("") }
-var results by remember { mutableStateOf(emptyArray()) }
+var results by remember { mutableStateOf(emptyArray<WebResult>()) }
 var extractedPage by remember { mutableStateOf("") }
 var loading by remember { mutableStateOf(false) }
 LazyColumn(
