@@ -195,7 +195,7 @@ class SuperHubPlugin : Plugin {
     private suspend fun searchWeb(query: String): Array<WebResult> = withContext(Dispatchers.IO) {
         val encoded = URLEncoder.encode(query, "UTF-8")
         val req = NetworkRequest(
-            url = "https://duckduckgo.com",
+            url = "https://lite.duckduckgo.com/lite/?q=$encoded",
             method = NetworkMethod.GET,
             headers = mapOf("User-Agent" to "Mozilla/5.0 (Linux; Android 14)"),
         )
@@ -243,65 +243,82 @@ class SuperHubPlugin : Plugin {
             ),
         )
         val html = ctx.network.fetch(req).body.decodeToString()
-        val title = html.substringAfter("", "").substringBefore("</", "Video").let { stripHtml(it) }.ifEmpty { "Video" }
-val captionUrlMatch = Regex(""baseUrl":"(https://www\.youtube\.com/api/timedtext[^"]+)"").find(html)
-if (captionUrlMatch != null) {
-val captionUrl = captionUrlMatch.groupValues[1].replace("\u0026", "&")
-val xml = ctx.network.fetch(NetworkRequest(url = captionUrl)).body.decodeToString()
-val lines = Regex("<text[^>]>(.?)</", RegexOption.DOT_MATCHES_ALL)
-.findAll(xml)
-.map { stripHtml(it.groupValues[1]) }
-.filter { it.isNotBlank() }
-.toList()
-if (lines.isNotEmpty()) {
-return@withContext "VIDEO: $title\n\nTRANSCRIPT:\n${lines.joinToString(" ")}"
-}
-}
-val desc = Regex(""shortDescription":"(.*?)"", RegexOption.DOT_MATCHES_ALL)
-.find(html)?.groupValues?.get(1)
-?.replace("\n", "\n")
-?.replace("\"", """)
-?: "No public captions found on page. Metadata extracted."
-"VIDEO: $title\n\nDESCRIPTION / METADATA:\n$desc"
-}
-private fun stripHtml(raw: String): String {
-return raw
-.replace(Regex("<[^>]+>"), " ")
-.replace("&", "&")
-.replace(""", """)
-.replace("'", "'")
-.replace("<", "<")
-.replace(">", ">")
-.replace(Regex("\s+"), " ")
-.trim()
-}
-private fun tokenize(text: String): Array {
-return text.lowercase()
-.replace(Regex("[^a-z0-9\s]"), " ")
-.split(Regex("\s+"))
-.filter { it.length >= 2 }
-.distinct()
-.toTypedArray()
-}
-private fun colbertMaxSimScore(queryTokens: Array, docTokens: Array): Float {
-if (queryTokens.isEmpty() || docTokens.isEmpty()) return 0f
-var totalMaxSim = 0f
-for (q in queryTokens) {
-var bestTokenSim = 0f
-for (d in docTokens) {
-val sim = when {
-q == d -> 1.0f
-d.startsWith(q) || q.startsWith(d) -> 0.75f
-d.contains(q) || q.contains(d) -> 0.5f
-else -> 0f
-}
-bestTokenSim = max(bestTokenSim, sim)
-if (bestTokenSim == 1.0f) break
-}
-totalMaxSim += bestTokenSim
-}
-return totalMaxSim / queryTokens.size
-}
+        val title = Regex("<title[^>]*>(.*?)</title>", RegexOption.DOT_MATCHES_ALL)
+            .find(html)
+            ?.groupValues
+            ?.get(1)
+            ?.let { stripHtml(it) }
+            ?.substringBefore(" - YouTube")
+            ?.ifBlank { "Video" }
+            ?: "Video"
+        val captionUrlMatch = Regex("\"baseUrl\":\"(https://www\\.youtube\\.com/api/timedtext[^\"]+)\"")
+            .find(html)
+        if (captionUrlMatch != null) {
+            val captionUrl = captionUrlMatch.groupValues[1]
+                .replace("\\u0026", "&")
+                .replace("\\/", "/")
+            val xml = ctx.network.fetch(NetworkRequest(url = captionUrl)).body.decodeToString()
+            val lines = Regex("<text[^>]*>(.*?)</text>", RegexOption.DOT_MATCHES_ALL)
+                .findAll(xml)
+                .map { stripHtml(it.groupValues[1]) }
+                .filter { it.isNotBlank() }
+                .toList()
+            if (lines.isNotEmpty()) {
+                return@withContext "VIDEO: $title\n\nTRANSCRIPT:\n${lines.joinToString(" ")}"
+            }
+        }
+        val desc = Regex("\"shortDescription\":\"(.*?)\"", RegexOption.DOT_MATCHES_ALL)
+            .find(html)
+            ?.groupValues
+            ?.get(1)
+            ?.replace("\\n", "\n")
+            ?.replace("\\\"", "\"")
+            ?.replace("\\u0026", "&")
+            ?: "No public captions found on page. Metadata extracted."
+        "VIDEO: $title\n\nDESCRIPTION / METADATA:\n$desc"
+    }
+
+    private fun stripHtml(raw: String): String {
+        return raw
+            .replace(Regex("<[^>]+>"), " ")
+            .replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&apos;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    private fun tokenize(text: String): Array<String> {
+        return text.lowercase()
+            .replace(Regex("[^a-z0-9\\s]"), " ")
+            .split(Regex("\\s+"))
+            .filter { it.length >= 2 }
+            .distinct()
+            .toTypedArray()
+    }
+
+    private fun colbertMaxSimScore(queryTokens: Array<String>, docTokens: Array<String>): Float {
+        if (queryTokens.isEmpty() || docTokens.isEmpty()) return 0f
+        var totalMaxSim = 0f
+        for (q in queryTokens) {
+            var bestTokenSim = 0f
+            for (d in docTokens) {
+                val sim = when {
+                    q == d -> 1.0f
+                    d.startsWith(q) || q.startsWith(d) -> 0.75f
+                    d.contains(q) || q.contains(d) -> 0.5f
+                    else -> 0f
+                }
+                bestTokenSim = max(bestTokenSim, sim)
+                if (bestTokenSim == 1.0f) break
+            }
+            totalMaxSim += bestTokenSim
+        }
+        return totalMaxSim / queryTokens.size
+    }
 @Composable
 override fun Content() {
 val scheme = darkColorScheme(
@@ -451,7 +468,7 @@ Text(item.content, style = MaterialTheme.typography.bodySmall, maxLines = 5, ove
 @Composable
 private fun WebSearchTab() {
 var searchQuery by remember { mutableStateOf("") }
-var results by remember { mutableStateOf(emptyArray()) }
+var results by remember { mutableStateOf(emptyArray<WebResult>()) }
 var extractedPage by remember { mutableStateOf("") }
 var loading by remember { mutableStateOf(false) }
 LazyColumn(
@@ -629,21 +646,28 @@ inner()
 )
 }
 }
+}
+
 @Serializable
 data class MemoryChunk(
-val id: String,
-val source: String,
-val content: String,
-val tokens: Array,
-val timestamp: Long,
+    val id: String,
+    val source: String,
+    val content: String,
+    val tokens: Array<String>,
+    val timestamp: Long,
 )
+
 @Serializable
 data class LoreEntry(
-val id: String,
-val category: String,
-val name: String,
-val details: String,
-val timestamp: Long,
+    val id: String,
+    val category: String,
+    val name: String,
+    val details: String,
+    val timestamp: Long,
 )
-data class WebResult(val title: String, val url: String, val snippet: String)
-}
+
+data class WebResult(
+    val title: String,
+    val url: String,
+    val snippet: String,
+)
