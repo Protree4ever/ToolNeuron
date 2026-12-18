@@ -98,6 +98,8 @@ android {
                 "lib/arm64-v8a/libtn_security.so",
                 "lib/x86_64/libtn_security.so",
                 "lib/armeabi-v7a/libtn_security.so",
+                "lib/arm64-v8a/libatomic_shim.so",
+                "lib/x86_64/libatomic_shim.so",
             )
         }
     }
