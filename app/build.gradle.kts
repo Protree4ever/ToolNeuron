@@ -118,6 +118,7 @@ dependencies {
     implementation(project(":native-server"))
     implementation(project(":plugin-api"))
     implementation(project(":plugin-exc"))
+    implementation(files("../libs/atomic-shim-release.aar"))
 
     // AI inference AARs
     implementation(files("../libs/tn_security-release.aar"))
