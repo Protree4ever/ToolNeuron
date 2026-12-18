@@ -16,6 +16,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: write
     steps:
       - name: Checkout re-write branch
         uses: actions/checkout@v4
@@ -32,25 +33,44 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Copy AAR to libs directory
+        env:
+          ABI: ${{ inputs.abi }}
         run: |
           mkdir -p libs
-          cp downloaded-aar/atomic-shim-${{ github.event.inputs.abi }}.aar libs/atomic-shim-release.aar
-          ls -lh libs/atomic-shim-release.aar
+          AAR_FILE="atomic-shim-${ABI}.aar"
+          cp "downloaded-aar/${AAR_FILE}" "libs/${AAR_FILE}"
+          ls -lh "libs/${AAR_FILE}"
           echo "✅ AAR copied to libs/"
 
       - name: Update app/build.gradle.kts
+        env:
+          ABI: ${{ inputs.abi }}
         run: |
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          gradle_file = Path("app/build.gradle.kts")
+          text = gradle_file.read_text()
+          text = re.sub(
+              r'^\s*implementation\(files\("[^"]*atomic-shim[^"]*\.aar"\)\)\n',
+              "",
+              text,
+              flags=re.MULTILINE,
+          )
+          anchor = '    implementation(project(":plugin-exc"))\n'
+          if anchor not in text:
+              raise SystemExit("Could not find plugin-exc dependency insertion point")
+          dependency = f'    implementation(files("../libs/atomic-shim-{os.environ["ABI"]}.aar"))\n'
+          gradle_file.write_text(text.replace(anchor, anchor + dependency, 1))
+          PY
+
+          rm -f libs/atomic-shim-release.aar
+          sed -i '/^include(":atomic-shim")$/d' settings.gradle.kts
+
+          # Keep native library duplicate handling in sync with the app package.
           FILE="app/build.gradle.kts"
-          
-          # 1. Add implementation dependency after the last existing project dependency
-          if ! grep -q "atomic-shim-release.aar" "$FILE"; then
-            sed -i '/implementation(project(":plugin-exc"))/a\    implementation(files("../libs/atomic-shim-release.aar"))' "$FILE"
-            echo "✅ Added atomic-shim AAR dependency"
-          else
-            echo "⏭️ Dependency already exists, skipping"
-          fi
-          
-          # 2. Add pickFirsts entries before the closing parenthesis of setOf
           if ! grep -q "libatomic_shim.so" "$FILE"; then
             sed -i '/lib\/armeabi-v7a\/libtn_security.so/a\                "lib/arm64-v8a/libatomic_shim.so",\n                "lib/x86_64/libatomic_shim.so",' "$FILE"
             echo "✅ Added libatomic_shim.so to pickFirsts"
@@ -60,22 +80,25 @@ jobs:
 
       - name: Verify changes
         run: |
-          echo "=== Dependency check ==="
-          grep -n "atomic-shim" app/build.gradle.kts || echo "❌ Dependency NOT found"
-          echo ""
-          echo "=== pickFirsts check ==="
-          grep -n "libatomic_shim" app/build.gradle.kts || echo "❌ pickFirsts NOT found"
-          echo ""
-          echo "=== Full diff ==="
+          grep -n "atomic-shim" app/build.gradle.kts
+          grep -n "libatomic_shim" app/build.gradle.kts
+          if grep -q 'include(":atomic-shim")' settings.gradle.kts; then
+            echo "Stale :atomic-shim project include found"
+            exit 1
+          fi
           git diff app/build.gradle.kts
 
       - name: Commit and push
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add libs/atomic-shim-release.aar app/build.gradle.kts
-          git commit -m "feat: integrate atomic-shim AAR with dependency and pickFirsts"
-          git push origin re-write
+          git add -A -- libs app/build.gradle.kts settings.gradle.kts
+          if git diff --cached --quiet; then
+            echo "No integration changes to commit"
+          else
+            git commit -m "feat: integrate atomic-shim AAR with dependency and pickFirsts"
+            git push origin re-write
+          fi
 
       - name: Trigger main build
         uses: actions/github-script@v7
