@@ -1,17 +1,24 @@
-package com.protree4ever.toolneuron.ui.tools
+package com.dark.tool_neuron.ui.tools
 
-import com.protree4ever.toolneuron.auth.PolicyEngine
-import com.protree4ever.toolneuron.shim.AtomicShim
+import com.dark.hxs_encryptor.PolicyEngine
+import com.dark.tool_neuron.data.SecurityManager
+import com.dark.tool_neuron.data.SessionHolder
 
-class ToolSecurityGate(private val policyEngine: PolicyEngine) {
+class ToolSecurityGate(
+    private val securityManager: SecurityManager,
+    private val sessionHolder: SessionHolder,
+) {
 
     enum class GateResult { ALLOWED, PIN_REQUIRED, DENIED }
 
     fun checkToolAccess(sessionToken: ByteArray): GateResult {
-        return when {
-            !policyEngine.isAllowed("tools.execute", sessionToken) -> GateResult.DENIED
-            policyEngine.requiresReverify("tools.execute", sessionToken) -> GateResult.PIN_REQUIRED
-            else -> GateResult.ALLOWED
+        if (PolicyEngine.isAllowed(PolicyEngine.Feature.INFERENCE, sessionToken)) {
+            return GateResult.ALLOWED
+        }
+        return if (securityManager.isLockEnabled && !sessionHolder.active.value) {
+            GateResult.PIN_REQUIRED
+        } else {
+            GateResult.DENIED
         }
     }
 
@@ -19,25 +26,24 @@ class ToolSecurityGate(private val policyEngine: PolicyEngine) {
         toolName: String,
         sessionToken: ByteArray,
         onPinVerified: suspend () -> Unit,
+        onApprovalRequested: suspend () -> Boolean,
         onApproved: suspend () -> Unit,
         onDenied: suspend () -> Unit
     ) {
-        when (checkToolAccess(sessionToken)) {
-            GateResult.DENIED -> onDenied()
+        require(toolName.isNotBlank())
+        val gateResult = checkToolAccess(sessionToken)
+        val accessGranted = when (gateResult) {
+            GateResult.DENIED -> false
             GateResult.PIN_REQUIRED -> {
-                // Trigger PIN re-entry UI; on success call onPinVerified then re-check
                 onPinVerified()
-                if (checkToolAccess(sessionToken) == GateResult.ALLOWED) {
-                    AtomicShim.approveTool(toolName, true)
-                    onApproved()
-                } else {
-                    onDenied()
-                }
+                checkToolAccess(sessionHolder.get() ?: sessionToken) == GateResult.ALLOWED
             }
-            GateResult.ALLOWED -> {
-                AtomicShim.approveTool(toolName, true)
-                onApproved()
-            }
+            GateResult.ALLOWED -> true
+        }
+        if (accessGranted && onApprovalRequested()) {
+            onApproved()
+        } else {
+            onDenied()
         }
     }
 }
