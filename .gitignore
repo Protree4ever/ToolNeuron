@@ -21,3 +21,6 @@ local.properties
 /.claude/
 /feats/
 /logs/
+
+# Vendored by scripts/fetch-atomic-engine.sh (pinned at build time)
+/atomic-shim/src/main/cpp/atomic-engine-src/

@@ -41,6 +41,12 @@
 -dontwarn com.dark.native_server.**
 -dontwarn com.dark.networking.**
 
+# Atomic Engine JNI surface — method names are resolved by the dynamic
+# linker, so the class and its native methods must keep their names.
+-keep class com.dark.tool_neuron.shim.** { *; }
+-keepclasseswithmembernames class * { native <methods>; }
+-dontwarn com.dark.tool_neuron.shim.**
+
 # ============================================================================
 # Plugin host runtime contract
 # ----------------------------------------------------------------------------

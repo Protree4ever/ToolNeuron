@@ -15,8 +15,21 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
-      - name: Install CMake 3.31.4
-        run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "cmake;3.31.4"
+      - name: Install NDK 28.2 and CMake 3.31.4
+        run: |
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager \
+            "cmake;3.31.4" "ndk;28.2.13676358"
+
+      - name: Fetch pinned Atomic Engine
+        env:
+          ATOMIC_ENGINE_SHA: ${{ vars.ATOMIC_ENGINE_SHA }}
+        run: |
+          if [ -z "$ATOMIC_ENGINE_SHA" ]; then
+            echo "::error::Set the repository variable ATOMIC_ENGINE_SHA to the pinned engine commit"
+            exit 1
+          fi
+          chmod +x scripts/fetch-atomic-engine.sh
+          ./scripts/fetch-atomic-engine.sh "$ATOMIC_ENGINE_SHA"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
