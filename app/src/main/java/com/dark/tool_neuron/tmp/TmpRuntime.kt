@@ -45,6 +45,11 @@ class TmpRuntime @Inject constructor(
     fun promptBlock(modelId: String?, userMessage: String, budgetTokens: Int = 1200): String =
         session.promptBlock(modelId, userMessage, budgetTokens)
 
+    fun staticPromptBlock(modelId: String?): String = session.staticPromptBlock(modelId)
+
+    fun dynamicPromptBlock(modelId: String?, userMessage: String): String =
+        session.dynamicPromptBlock(modelId, userMessage)
+
     fun persona(modelId: String?): String? = session.persona(modelId)
 
     /**

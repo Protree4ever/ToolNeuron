@@ -165,6 +165,16 @@ class TmpSession(
         return TmpPromptBuilder(s, index).build(modelId, userMessage, budgetTokens).block
     }
 
+    fun staticPromptBlock(modelId: String?): String {
+        val s = store ?: return ""
+        return TmpPromptBuilder(s, index).buildStatic(modelId)
+    }
+
+    fun dynamicPromptBlock(modelId: String?, userMessage: String): String {
+        val s = store ?: return ""
+        return TmpPromptBuilder(s, index).buildDynamic(modelId, userMessage)
+    }
+
     fun flush() {
         tools?.flushIndex()
     }

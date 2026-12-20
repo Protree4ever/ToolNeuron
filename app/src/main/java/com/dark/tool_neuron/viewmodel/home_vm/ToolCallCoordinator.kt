@@ -1,6 +1,7 @@
 package com.dark.tool_neuron.viewmodel.home_vm
 
 import android.util.Log
+import com.dark.tool_neuron.ctx.PrefixSafePromptBuilder
 import com.dark.tool_neuron.model.ChatMessage
 import com.dark.tool_neuron.model.MessageKind
 import com.dark.tool_neuron.plugin.PluginRegistry
@@ -34,6 +35,10 @@ class ToolCallCoordinator @Inject constructor(
     private val tmpRuntime: TmpRuntime,
     private val modelSession: ModelSessionManager,
 ) {
+    private var lastPrefixKey: String? = null
+    private var lastSystemPrompt: String? = null
+    private var lastModelEpoch: Int = -1
+
     fun enabledTools(): List<ToolDef> =
         pluginRegistry.enabledToolDefs(pluginPrefs.enabledIds())
 
@@ -45,7 +50,7 @@ class ToolCallCoordinator @Inject constructor(
         val pluginTools = if (webOn) enabledTools() else emptyList()
         val tmpTools = tmpRuntime.tools?.let { TmpTools.SPECS }.orEmpty()
         val persona = tmpRuntime.personaPrompt(activeModelId())
-        val tmpPrompt = tmpRuntime.promptBlock(activeModelId(), userMessage)
+        val tmpStatic = tmpRuntime.staticPromptBlock(activeModelId())
         Log.i(
             TAG,
             "configureInference: webOn=$webOn plugins=${pluginTools.map { it.name }} tmp=${tmpTools.map { it.name }}",
@@ -58,22 +63,38 @@ class ToolCallCoordinator @Inject constructor(
                 append(TMP_TOOL_GUIDANCE)
             }
         }
-        val combined = listOf(userSystemPrompt, persona, guidance, tmpPrompt)
-            .filter { it.isNotBlank() }
-            .joinToString("\n\n")
-        InferenceClient.setSystemPrompt(combined)
-
-        if (pluginTools.isEmpty() && tmpTools.isEmpty()) {
-            InferenceClient.clearTools()
-            return pluginTools
-        }
-
         val toolsJson = buildJsonArray {
             pluginTools.forEach { add(openAiTool(it.name, it.description, it.parameters)) }
             tmpTools.forEach { spec ->
                 add(openAiTool(spec.name, spec.description, Json.parseToJsonElement(spec.parametersJson)))
             }
         }
+        val combined = PrefixSafePromptBuilder.buildStaticSystem(
+            systemPrompt = listOf(userSystemPrompt, persona, guidance)
+                .filter { it.isNotBlank() }
+                .joinToString("\n\n"),
+            toolSchemasJson = if (toolsJson.size == 0) null else toolsJson.toString(),
+            staticBlocks = listOf(tmpStatic).filter { it.isNotBlank() },
+        )
+        val epoch = InferenceClient.modelEpoch
+        val systemChanged = combined != lastSystemPrompt || epoch != lastModelEpoch
+        if (systemChanged) {
+            lastSystemPrompt = combined
+            lastModelEpoch = epoch
+            InferenceClient.setSystemPrompt(combined)
+        }
+
+        val prefixKey = "$epoch|" + activeModelId().orEmpty() + "|" + combined
+        if (prefixKey != lastPrefixKey) {
+            lastPrefixKey = prefixKey
+            InferenceClient.resetKvCache()
+        }
+
+        if (toolsJson.size == 0) {
+            InferenceClient.clearTools()
+            return pluginTools
+        }
+
         InferenceClient.enableToolCalling(Json.encodeToString(JsonArray.serializer(), toolsJson))
         return pluginTools
     }

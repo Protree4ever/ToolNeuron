@@ -320,6 +320,7 @@ class InferenceCoordinator @Inject constructor(
         vlmLastUserId: String? = null,
     ): String {
         val vlmMarker = if (vlmLastUserId != null) InferenceClient.getVlmDefaultMarker() else ""
+        val lastUser = messages.lastOrNull { it.role == ROLE_USER }
         val turns = messages.mapNotNull { msg ->
             if (msg.archivedByCompactId != null) return@mapNotNull null
             when {
@@ -348,8 +349,8 @@ class InferenceCoordinator @Inject constructor(
         }
         val strategy = ContextStrategy.from(appPrefs.contextStrategy)
         val budget = (modelSession.contextSize.value * 0.7).toInt().coerceAtLeast(512)
-        val lastUser = messages.lastOrNull { it.role == ROLE_USER }?.content.orEmpty()
-        val assembled = ContextAssembler.assemble(turns, strategy, budget, lastUser)
+        val lastUserContent = lastUser?.content.orEmpty()
+        val assembled = ContextAssembler.assemble(turns, strategy, budget, lastUserContent)
         val arr = JSONArray()
         assembled.marker?.let { marker ->
             arr.put(JSONObject().apply {

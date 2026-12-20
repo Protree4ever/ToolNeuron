@@ -544,6 +544,10 @@ class InferenceService : Service() {
             engine.setSystemPrompt(prompt)
         }
 
+        override fun resetKvCache() {
+            runCatching { engine.resetKvCache() }
+        }
+
         override fun setChatTemplate(template: String) {
             engine.setChatTemplate(template)
         }

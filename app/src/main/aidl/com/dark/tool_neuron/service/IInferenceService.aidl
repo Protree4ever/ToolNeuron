@@ -13,6 +13,7 @@ interface IInferenceService {
     void loadModelFromFd(in ParcelFileDescriptor pfd, String configJson, IModelLoadCallback callback);
     // Reload the current path-backed model with a new n_ctx. KV cache resets.
     void resizeContext(int contextSize, IModelLoadCallback callback);
+    void resetKvCache();
     void unloadModel();
     boolean isModelLoaded();
     String getModelInfo();

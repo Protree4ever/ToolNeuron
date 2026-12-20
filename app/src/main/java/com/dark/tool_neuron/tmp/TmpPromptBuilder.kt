@@ -46,12 +46,29 @@ class TmpPromptBuilder(
         )
     }
 
+    fun buildStatic(modelId: String?, pinnedBudgetTokens: Int = 800): String =
+        buildString {
+            if (instructions.isNotEmpty()) append(instructions).append('\n')
+            append(pinned(modelId, pinnedBudgetTokens))
+        }
+
+    fun buildDynamic(modelId: String?, userMessage: String, budgetTokens: Int = 1200): String =
+        buildString {
+            val indexBlock = cap(store.toc(modelId), budgetTokens / 2)
+            val recallBlock = recall(modelId, userMessage, budgetTokens / 2)
+            if (indexBlock.isNotEmpty()) {
+                append("<tmp_index>\n").append(indexBlock).append("</tmp_index>\n")
+            }
+            if (recallBlock.isNotEmpty()) append(recallBlock)
+        }
+
     private fun pinned(modelId: String?, budgetTokens: Int): String {
         val maxChars = budgetTokens * 4
         val sb = StringBuilder()
         for ((partition, id) in partitions(modelId)) {
             for (entry in store.list(partition, id)) {
                 if (entry.pinned != PinMode.ALWAYS) continue
+                if (entry.path.endsWith(TmpTools.PERSONA_FILE)) continue
                 if (sb.length >= maxChars) return sb.toString()
 
                 val text = String(store.read(entry.path), StandardCharsets.UTF_8)
@@ -76,6 +93,7 @@ class TmpPromptBuilder(
         val sb = StringBuilder()
         for ((partition, id) in partitions(modelId)) {
             for (hit in idx.search(userMessage, partition, id, limit = 3)) {
+                if (hit.path.endsWith(TmpTools.PERSONA_FILE)) continue
                 if (sb.length >= maxChars) return sb.toString()
                 val room = maxChars - sb.length
                 val snippet = if (hit.snippet.length > room) hit.snippet.take(room) else hit.snippet

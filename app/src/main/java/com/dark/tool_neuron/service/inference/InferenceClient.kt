@@ -80,6 +80,11 @@ object InferenceClient {
     private val _isModelLoaded = MutableStateFlow(false)
     val isModelLoaded: StateFlow<Boolean> = _isModelLoaded.asStateFlow()
 
+    /** Bumped whenever the engine gets a fresh model/KV; prompt caches key on it. */
+    @Volatile
+    var modelEpoch: Int = 0
+        private set
+
     // Set when the user taps Stop on the foreground notification. The next
     // onServiceDisconnected / onBindingDied must NOT auto-rebind, otherwise
     // BIND_AUTO_CREATE makes Android respawn :inference the moment we killed
@@ -447,6 +452,7 @@ object InferenceClient {
                     pfd.close()
                     untrackLoad(cont)
                     _isModelLoaded.value = true
+                    modelEpoch++
                     cont.resume(Result.success(modelInfoJson))
                 }
                 override fun onError(message: String) {
@@ -470,6 +476,7 @@ object InferenceClient {
 
     suspend fun unloadModel() {
         _isModelLoaded.value = false
+        modelEpoch++
         try { ensureBound().unloadModel() } catch (_: Exception) {}
     }
 
@@ -631,6 +638,10 @@ object InferenceClient {
 
     fun setSystemPrompt(prompt: String) {
         try { _service.value?.setSystemPrompt(prompt) } catch (_: Exception) {}
+    }
+
+    fun resetKvCache() {
+        try { _service.value?.resetKvCache() } catch (_: Exception) {}
     }
 
     fun setChatTemplate(template: String) {
@@ -1047,6 +1058,7 @@ object InferenceClient {
             override fun onSuccess(modelInfoJson: String) {
                 untrackLoad(cont)
                 _isModelLoaded.value = true
+                modelEpoch++
                 if (cont.isActive) cont.resume(Result.success(modelInfoJson))
             }
             override fun onError(message: String) {

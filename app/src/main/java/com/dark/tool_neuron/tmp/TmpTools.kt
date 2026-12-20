@@ -97,6 +97,12 @@ class TmpTools(
                 """{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer"}},"required":["query"]}""",
             ),
             TmpToolSpec(
+                "tmp_dump",
+                "Read every file in the Memory Path verbatim in one call. Refuses rather " +
+                    "than truncating when the vault is too large; use tmp_list/tmp_read then.",
+                """{"type":"object","properties":{}}""",
+            ),
+            TmpToolSpec(
                 "tmp_self_read",
                 "Read this model's current self/persona description.",
                 """{"type":"object","properties":{}}""",
@@ -273,6 +279,29 @@ class TmpTools(
                 val offset = TmpToolJson.int(argsJson, "offset")?.toLong() ?: 0L
                 val limit = TmpToolJson.int(argsJson, "limit") ?: 64 * 1024
                 """{"path":${TmpToolJson.quote(path)},"content":${TmpToolJson.quote(read(path, offset, limit))}}"""
+            }
+            "tmp_dump" -> {
+                val sb = StringBuilder()
+                var total = 0
+                val sources = listOf(
+                    TmpPartition.MEMORY to null,
+                    TmpPartition.NOTES to modelId,
+                    TmpPartition.LORE to modelId,
+                )
+                for ((partition, id) in sources) {
+                    for (entry in list(partition, id)) {
+                        val text = read(entry.path, 0L, Int.MAX_VALUE)
+                        if (total + text.length > 256_000) {
+                            throw TmpException("TMP is too large to dump in one call; use tmp_list/tmp_read")
+                        }
+                        sb.append("<tmp_file path=\"").append(entry.path).append("\">\n")
+                        sb.append(text)
+                        if (!text.endsWith("\n")) sb.append('\n')
+                        sb.append("</tmp_file>\n")
+                        total += text.length
+                    }
+                }
+                """{"content":${TmpToolJson.quote(sb.toString())}}"""
             }
             "tmp_write" -> {
                 val partition = TmpToolJson.partition(argsJson, "partition", TmpPartition.MEMORY)
