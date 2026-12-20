@@ -1,0 +1,215 @@
+package com.dark.tool_neuron.tmp
+
+import java.nio.charset.StandardCharsets
+
+data class TmpQuota(
+    val maxPartitionBytes: Long,
+    val maxFileBytes: Long,
+    val maxWriteBytes: Int,
+)
+
+class TmpQuotaExceeded(message: String) : TmpException(message)
+
+data class TmpAuditEvent(
+    val at: Long,
+    val modelId: String?,
+    val action: String,
+    val path: String,
+    val bytes: Int,
+    val hash: String?,
+)
+
+fun interface TmpAudit {
+    fun record(event: TmpAuditEvent)
+
+    companion object {
+        val NONE = TmpAudit { }
+    }
+}
+
+data class TmpSearchHit(val path: String, val line: Int, val snippet: String)
+
+data class TmpToolSpec(val name: String, val description: String, val parametersJson: String)
+
+/**
+ * Model-facing surface over [TmpStore]: quotas, audit and tool specs.
+ *
+ * `tmp_copy` is deliberately absent from [SPECS] — sharing a 200 MB corpus
+ * across models is a user action, not something a model should do silently.
+ */
+class TmpTools(
+    private val store: TmpStore,
+    private val audit: TmpAudit = TmpAudit.NONE,
+    private val quotas: Map<TmpPartition, TmpQuota> = DEFAULT_QUOTAS,
+    private val maxSearchFiles: Int = 200,
+) {
+    companion object {
+        val DEFAULT_QUOTAS: Map<TmpPartition, TmpQuota> = mapOf(
+            TmpPartition.MEMORY to TmpQuota(2L * 1024 * 1024, 1L * 1024 * 1024, 256 * 1024),
+            TmpPartition.NOTES to TmpQuota(20L * 1024 * 1024, 8L * 1024 * 1024, 512 * 1024),
+            TmpPartition.LORE to TmpQuota(200L * 1024 * 1024, 64L * 1024 * 1024, 1024 * 1024),
+        )
+
+        val SPECS: List<TmpToolSpec> = listOf(
+            TmpToolSpec(
+                "tmp_list",
+                "List files in a partition.",
+                """{"type":"object","properties":{"partition":{"enum":["memory","notes","lore"]}}}""",
+            ),
+            TmpToolSpec(
+                "tmp_read",
+                "Read a file range verbatim.",
+                """{"type":"object","properties":{"path":{"type":"string"},"offset":{"type":"integer"},"limit":{"type":"integer"}},"required":["path"]}""",
+            ),
+            TmpToolSpec(
+                "tmp_write",
+                "Write or append text verbatim.",
+                """{"type":"object","properties":{"partition":{"enum":["memory","notes","lore"]},"path":{"type":"string"},"content":{"type":"string"},"mode":{"enum":["replace","append"]}},"required":["partition","path","content"]}""",
+            ),
+            TmpToolSpec(
+                "tmp_search",
+                "Search raw text in a partition.",
+                """{"type":"object","properties":{"query":{"type":"string"},"partition":{"enum":["memory","notes","lore"]},"limit":{"type":"integer"}},"required":["query","partition"]}""",
+            ),
+            TmpToolSpec(
+                "tmp_stat",
+                "File metadata and version history.",
+                """{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}""",
+            ),
+            TmpToolSpec(
+                "tmp_pin",
+                "Pin a file into the prompt index.",
+                """{"type":"object","properties":{"path":{"type":"string"},"mode":{"enum":["always","index","never"]}},"required":["path","mode"]}""",
+            ),
+            TmpToolSpec(
+                "tmp_trash",
+                "Soft-delete a file (kept on disk).",
+                """{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}""",
+            ),
+        )
+    }
+
+    fun write(
+        partition: TmpPartition,
+        modelId: String?,
+        relPath: String,
+        content: String,
+        mode: WriteMode = WriteMode.REPLACE,
+    ): TmpEntry {
+        val bytes = content.toByteArray(StandardCharsets.UTF_8)
+        val quota = quotas[partition] ?: throw TmpException("no quota configured for $partition")
+        if (bytes.size > quota.maxWriteBytes) {
+            throw TmpQuotaExceeded(
+                "write of ${bytes.size} bytes exceeds the per-call limit of ${quota.maxWriteBytes}",
+            )
+        }
+
+        val path = store.logicalPathOf(partition, modelId, relPath)
+        val current = store.stat(path)?.size ?: 0L
+        val projectedFile = if (mode == WriteMode.APPEND) current + bytes.size else bytes.size.toLong()
+        if (projectedFile > quota.maxFileBytes) {
+            throw TmpQuotaExceeded("file would be $projectedFile bytes, limit ${quota.maxFileBytes}")
+        }
+        val projectedPartition = store.usage(partition, modelId) - current + projectedFile
+        if (projectedPartition > quota.maxPartitionBytes) {
+            throw TmpQuotaExceeded(
+                "partition would be $projectedPartition bytes, limit ${quota.maxPartitionBytes}",
+            )
+        }
+
+        val entry = store.write(partition, modelId, relPath, bytes, mode)
+        audit.record(
+            TmpAuditEvent(System.currentTimeMillis(), modelId, "write", entry.path, bytes.size, entry.sha256),
+        )
+        return entry
+    }
+
+    fun read(path: String, offset: Long = 0L, limit: Int = 64 * 1024): String {
+        val text = store.readText(path, offset, limit.toLong())
+        audit.record(
+            TmpAuditEvent(System.currentTimeMillis(), modelOf(path), "read", path, text.length, null),
+        )
+        return text
+    }
+
+    fun list(partition: TmpPartition, modelId: String? = null): List<TmpEntry> {
+        val items = store.list(partition, modelId)
+        audit.record(
+            TmpAuditEvent(System.currentTimeMillis(), modelId, "list", partition.dir, items.size, null),
+        )
+        return items
+    }
+
+    fun stat(path: String): TmpEntry? {
+        val entry = store.stat(path)
+        audit.record(
+            TmpAuditEvent(System.currentTimeMillis(), modelOf(path), "stat", path, 0, entry?.sha256),
+        )
+        return entry
+    }
+
+    fun pin(path: String, mode: PinMode): TmpEntry {
+        val entry = store.pin(path, mode)
+        audit.record(
+            TmpAuditEvent(System.currentTimeMillis(), modelOf(path), "pin", path, 0, entry.sha256),
+        )
+        return entry
+    }
+
+    fun trash(path: String): TmpEntry {
+        val entry = store.trash(path)
+        audit.record(
+            TmpAuditEvent(System.currentTimeMillis(), modelOf(path), "trash", path, 0, entry.sha256),
+        )
+        return entry
+    }
+
+    fun search(
+        query: String,
+        partition: TmpPartition,
+        modelId: String? = null,
+        limit: Int = 10,
+    ): List<TmpSearchHit> {
+        val needle = query.lowercase()
+        val hits = ArrayList<TmpSearchHit>(limit)
+        var scanned = 0
+        for (entry in store.list(partition, modelId)) {
+            if (hits.size >= limit || scanned >= maxSearchFiles) break
+            scanned++
+            val text = String(store.read(entry.path), StandardCharsets.UTF_8)
+            var line = 1
+            for (current in text.lineSequence()) {
+                if (current.lowercase().contains(needle)) {
+                    hits.add(TmpSearchHit(entry.path, line, current.trim().take(200)))
+                    if (hits.size >= limit) break
+                }
+                line++
+            }
+        }
+        audit.record(
+            TmpAuditEvent(System.currentTimeMillis(), modelId, "search", partition.dir, hits.size, null),
+        )
+        return hits
+    }
+
+    /** User-only; intentionally not part of [SPECS]. */
+    fun copyAsUser(
+        srcPath: String,
+        dstPartition: TmpPartition,
+        dstModelId: String?,
+        dstRelPath: String,
+    ): TmpEntry {
+        val entry = store.copy(srcPath, dstPartition, dstModelId, dstRelPath)
+        audit.record(
+            TmpAuditEvent(System.currentTimeMillis(), dstModelId, "copy-user", entry.path, 0, entry.sha256),
+        )
+        return entry
+    }
+
+    fun usage(partition: TmpPartition, modelId: String? = null): Long = store.usage(partition, modelId)
+
+    private fun modelOf(path: String): String? {
+        if (!path.startsWith("models/")) return null
+        return path.removePrefix("models/").substringBefore('/').ifEmpty { null }
+    }
+}

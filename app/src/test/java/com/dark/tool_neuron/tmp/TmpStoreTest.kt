@@ -1,5 +1,6 @@
 package com.dark.tool_neuron.tmp
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -98,6 +99,55 @@ class TmpStoreTest {
     }
 
     @Test
+    fun copySharesBlob() {
+        val store = TmpStore.create(root(), "pw".toCharArray())
+        val data = "lore ".repeat(5000).toByteArray()
+        store.write(TmpPartition.LORE, "m1", "w.md", data)
+        val before = dirSize(store.root.resolve("blobs"))
+
+        store.copy("models/m1/lore/w.md", TmpPartition.LORE, "m2", "w.md")
+
+        assertEquals(before, dirSize(store.root.resolve("blobs")))
+        assertArrayEquals(data, store.read("models/m2/lore/w.md"))
+        assertEquals(2, store.blobStats().values.max())
+    }
+
+    @Test
+    fun editIsCopyOnWrite() {
+        val store = TmpStore.create(root(), "pw".toCharArray())
+        store.write(TmpPartition.LORE, "m1", "w.md", "one".toByteArray())
+        store.copy("models/m1/lore/w.md", TmpPartition.LORE, "m2", "w.md")
+
+        store.write(TmpPartition.LORE, "m1", "w.md", "two".toByteArray())
+
+        assertEquals("two", store.readText("models/m1/lore/w.md"))
+        assertEquals("one", store.readText("models/m2/lore/w.md"))
+        assertEquals(2, store.blobStats().size)
+    }
+
+    @Test
+    fun historyAndReadVersion() {
+        val store = TmpStore.create(root(), "pw".toCharArray())
+        store.write(TmpPartition.MEMORY, null, "p.md", "v1".toByteArray())
+        store.write(TmpPartition.MEMORY, null, "p.md", "v2".toByteArray())
+        store.write(TmpPartition.MEMORY, null, "p.md", "v3".toByteArray())
+
+        assertEquals(3, store.history("memory/p.md").size)
+        assertEquals("v1", String(store.readVersion("memory/p.md", 1)))
+        assertEquals("v2", String(store.readVersion("memory/p.md", 2)))
+    }
+
+    @Test
+    fun identicalContentStoredOnce() {
+        val store = TmpStore.create(root(), "pw".toCharArray())
+        val data = "same".repeat(1000).toByteArray()
+        store.write(TmpPartition.MEMORY, null, "a.md", data)
+        store.write(TmpPartition.MEMORY, null, "b.md", data)
+
+        assertEquals(1, store.blobStats().size)
+    }
+
+    @Test
     fun compressionLevelChangesStoredSize() {
         val text = "The quick brown fox jumps over the lazy dog. ".repeat(4000).toByteArray()
         val fastRoot = folder.newFolder("fast").toPath()
@@ -113,8 +163,8 @@ class TmpStoreTest {
             compressionLevels = mapOf(TmpPartition.MEMORY to 9, TmpPartition.NOTES to 9, TmpPartition.LORE to 9),
         ).write(TmpPartition.LORE, "m", "a.md", text)
 
-        val fast = dirSize(fastRoot.resolve("data"))
-        val best = dirSize(bestRoot.resolve("data"))
+        val fast = dirSize(fastRoot.resolve("blobs"))
+        val best = dirSize(bestRoot.resolve("blobs"))
         assertTrue("level 9 ($best) should not be larger than level 1 ($fast)", best <= fast)
     }
 

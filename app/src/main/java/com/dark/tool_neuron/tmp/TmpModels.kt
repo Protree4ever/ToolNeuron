@@ -11,6 +11,9 @@ enum class PinMode { ALWAYS, INDEX, NEVER }
 
 enum class WriteMode { REPLACE, APPEND }
 
+/** One immutable content version. */
+data class VersionRef(val hash: String, val timestamp: Long)
+
 /** One logical file tracked by the manifest. Paths are logical, never filesystem paths. */
 data class TmpEntry(
     val path: String,
@@ -23,6 +26,7 @@ data class TmpEntry(
     val created: Long,
     val updated: Long,
     val trashed: Boolean = false,
+    val history: List<VersionRef> = emptyList(),
 )
 
 /** Routing outcome for a piece of user input. */

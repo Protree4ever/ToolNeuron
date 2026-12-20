@@ -13,19 +13,22 @@ import java.nio.file.StandardOpenOption
 import javax.crypto.SecretKey
 
 /**
- * The Memory Path: one encrypted root, three partitions, append-only history.
+ * The Memory Path: one encrypted root, three partitions, content-addressed
+ * history.
  *
  * Layout:
- *   TMP/header            salt + KDF iterations (plaintext)
- *   TMP/manifest.tmpc     encrypted index: logical path -> version, size, hash, pin
- *   TMP/data/<id>/<v>.tmpc  encrypted, chunk-compressed file versions
+ *   TMP/header              salt + KDF iterations (plaintext)
+ *   TMP/manifest.tmpc       encrypted index: path -> [content hash per version]
+ *   TMP/blobs/<sha256>.tmpc one encrypted, chunk-compressed blob per unique content
  *
  * Logical paths:
  *   memory/<rel>                  shared
  *   models/<modelId>/notes/<rel>  per model
  *   models/<modelId>/lore/<rel>   per model
  *
- * Nothing is ever deleted: a write creates a new version, old versions stay.
+ * Nothing is ever deleted. Identical content is stored once, so copying lore
+ * to another model costs a manifest line, and editing one copy never touches
+ * the other.
  */
 class TmpStore private constructor(
     val root: Path,
@@ -45,7 +48,8 @@ class TmpStore private constructor(
         private val HEADER_MAGIC = byteArrayOf('T'.code.toByte(), 'M'.code.toByte(), 'P'.code.toByte(), 'H'.code.toByte())
         private const val HEADER_VERSION = 1
         private const val HEADER_BYTES = 4 + 1 + 4 + TmpCrypto.SALT_BYTES
-        private const val MANIFEST_MAGIC = "TMPM1"
+        private const val MANIFEST_MAGIC = "TMPM2"
+        private const val LEGACY_MANIFEST_MAGIC = "TMPM1"
 
         /** Per-partition DEFLATE levels: Memory/Notes 7, Lore 9 (smallest, slower). */
         val DEFAULT_LEVELS: Map<TmpPartition, Int> = mapOf(
@@ -64,7 +68,7 @@ class TmpStore private constructor(
             deriver: TmpKeyDeriver = Pbkdf2Deriver,
             compressionLevels: Map<TmpPartition, Int> = DEFAULT_LEVELS,
         ): TmpStore {
-            Files.createDirectories(root.resolve("data"))
+            Files.createDirectories(root.resolve("blobs"))
             val salt = TmpCrypto.newSalt()
             val key = TmpCrypto.deriveKey(password, salt, iterations, deriver)
             val store = TmpStore(root, key, salt, iterations, chunkSize, deriver, compressionLevels)
@@ -116,39 +120,83 @@ class TmpStore private constructor(
             text
         }
 
-        val version = (existing?.version ?: 0) + 1
-        val dir = root.resolve("data").resolve(idFor(path))
-        Files.createDirectories(dir)
-        writeAtomic(
-            dir.resolve("$version.tmpc"),
-            TmpContainer.write(payload, key, chunkSize, compressionLevels[partition] ?: 6),
-        )
+        val hash = TmpCrypto.sha256Hex(payload)
+        ensureBlob(hash, payload, compressionLevels[partition] ?: 6)
 
         val now = System.currentTimeMillis()
+        val history = (existing?.history ?: emptyList()) + VersionRef(hash, now)
         val entry = TmpEntry(
             path = path,
             partition = partition,
             modelId = if (partition.shared) null else modelId,
-            version = version,
+            version = history.size,
             size = payload.size.toLong(),
-            sha256 = TmpCrypto.sha256Hex(payload),
+            sha256 = hash,
             pinned = pinned ?: existing?.pinned ?: PinMode.INDEX,
             created = existing?.created ?: now,
             updated = now,
             trashed = false,
+            history = history,
         )
         entries[path] = entry
         persistManifest()
         entry
     }
 
-    fun read(path: String, offset: Long = 0L, length: Long = Long.MAX_VALUE): ByteArray = synchronized(lock) {
+    fun read(
+        path: String,
+        offset: Long = 0L,
+        length: Long = Long.MAX_VALUE,
+        version: Int? = null,
+    ): ByteArray = synchronized(lock) {
         val entry = entries[path] ?: throw TmpException("no such file: $path")
-        TmpContainer.readRangeFromFile(containerPath(entry), offset, length, key)
+        val hash = if (version == null) {
+            entry.sha256
+        } else {
+            entry.history.getOrNull(version - 1)?.hash
+                ?: throw TmpException("no version $version for $path")
+        }
+        TmpContainer.readRangeFromFile(blobPath(hash), offset, length, key)
     }
 
     fun readText(path: String, offset: Long = 0L, length: Long = Long.MAX_VALUE): String =
         String(read(path, offset, length), StandardCharsets.UTF_8)
+
+    fun readVersion(path: String, version: Int): ByteArray = read(path, version = version)
+
+    fun history(path: String): List<VersionRef> = synchronized(lock) {
+        entries[path]?.history ?: throw TmpException("no such file: $path")
+    }
+
+    /**
+     * User-only: shares every blob with the source. Zero bytes are written.
+     */
+    fun copy(
+        srcPath: String,
+        dstPartition: TmpPartition,
+        dstModelId: String?,
+        dstRelPath: String,
+    ): TmpEntry = synchronized(lock) {
+        val src = entries[srcPath] ?: throw TmpException("no such file: $srcPath")
+        val dstPath = logicalPath(dstPartition, dstModelId, dstRelPath)
+        val now = System.currentTimeMillis()
+        val entry = src.copy(
+            path = dstPath,
+            partition = dstPartition,
+            modelId = if (dstPartition.shared) null else dstModelId,
+            pinned = PinMode.INDEX,
+            created = now,
+            updated = now,
+            trashed = false,
+        )
+        entries[dstPath] = entry
+        persistManifest()
+        entry
+    }
+
+    /** Resolves a logical path without writing anything (used by quota checks). */
+    fun logicalPathOf(partition: TmpPartition, modelId: String?, relPath: String): String =
+        logicalPath(partition, modelId, relPath)
 
     fun stat(path: String): TmpEntry? = synchronized(lock) { entries[path] }
 
@@ -168,6 +216,23 @@ class TmpStore private constructor(
 
     fun all(): List<TmpEntry> = synchronized(lock) { entries.values.sortedBy { it.path } }
 
+    /** Logical bytes used by current versions, for quota checks. */
+    fun usage(partition: TmpPartition, modelId: String? = null): Long = synchronized(lock) {
+        entries.values
+            .filter { it.partition == partition }
+            .filter { partition.shared || it.modelId == modelId }
+            .sumOf { it.size }
+    }
+
+    /** hash -> number of manifest entries referencing it. */
+    fun blobStats(): Map<String, Int> = synchronized(lock) {
+        val counts = HashMap<String, Int>()
+        for (entry in entries.values) {
+            for (ref in entry.history) counts[ref.hash] = (counts[ref.hash] ?: 0) + 1
+        }
+        counts
+    }
+
     fun pin(path: String, mode: PinMode): TmpEntry = synchronized(lock) {
         val entry = entries[path] ?: throw TmpException("no such file: $path")
         val updated = entry.copy(pinned = mode, updated = System.currentTimeMillis())
@@ -176,7 +241,7 @@ class TmpStore private constructor(
         updated
     }
 
-    /** Soft delete. The file and every version stay on disk. */
+    /** Soft delete. The file, its history and every blob stay on disk. */
     fun trash(path: String): TmpEntry = synchronized(lock) {
         val entry = entries[path] ?: throw TmpException("no such file: $path")
         val updated = entry.copy(trashed = true, updated = System.currentTimeMillis())
@@ -202,7 +267,7 @@ class TmpStore private constructor(
         return sb.toString()
     }
 
-    /** Re-encrypts every stored version with a new password. */
+    /** Re-encrypts every unique blob with a new password. */
     fun changePassword(oldPassword: CharArray, newPassword: CharArray) {
         synchronized(lock) {
             val oldKey = TmpCrypto.deriveKey(oldPassword, salt, iterations, deriver)
@@ -214,17 +279,12 @@ class TmpStore private constructor(
 
             val newSalt = TmpCrypto.newSalt()
             val newKey = TmpCrypto.deriveKey(newPassword, newSalt, iterations, deriver)
-            for (entry in entries.values.toList()) {
-                val dir = root.resolve("data").resolve(idFor(entry.path))
-                for (version in 1..entry.version) {
-                    val file = dir.resolve("$version.tmpc")
-                    if (!Files.exists(file)) continue
-                    val plain = TmpContainer.readAllFromFile(file, key)
-                    writeAtomic(
-                        file,
-                        TmpContainer.write(plain, newKey, chunkSize, compressionLevels[entry.partition] ?: 6),
-                    )
-                }
+            val unique = entries.values.flatMap { it.history }.map { it.hash }.toSet()
+            for (hash in unique) {
+                val file = blobPath(hash)
+                if (!Files.exists(file)) continue
+                val plain = TmpContainer.readAllFromFile(file, key)
+                writeAtomic(file, TmpContainer.write(plain, newKey, chunkSize, 6))
             }
             key = newKey
             salt = newSalt
@@ -233,11 +293,17 @@ class TmpStore private constructor(
         }
     }
 
-    private fun containerPath(entry: TmpEntry): Path =
-        root.resolve("data").resolve(idFor(entry.path)).resolve("${entry.version}.tmpc")
+    private fun blobPath(hash: String): Path = root.resolve("blobs").resolve("$hash.tmpc")
 
     private fun readInternal(entry: TmpEntry): ByteArray =
-        TmpContainer.readAllFromFile(containerPath(entry), key)
+        TmpContainer.readAllFromFile(blobPath(entry.sha256), key)
+
+    private fun ensureBlob(hash: String, payload: ByteArray, level: Int) {
+        val file = blobPath(hash)
+        if (Files.exists(file)) return
+        Files.createDirectories(file.parent)
+        writeAtomic(file, TmpContainer.write(payload, key, chunkSize, level))
+    }
 
     private fun logicalPath(partition: TmpPartition, modelId: String?, relPath: String): String {
         val rel = normalizeRel(relPath)
@@ -271,7 +337,7 @@ class TmpStore private constructor(
     }
 
     private fun persistManifest() {
-        val container = TmpContainer.write(serializeManifest(), key, chunkSize)
+        val container = TmpContainer.write(serializeManifest(), key, chunkSize, 6)
         writeAtomic(root.resolve(MANIFEST_FILE), container)
     }
 
@@ -279,16 +345,17 @@ class TmpStore private constructor(
         val sb = StringBuilder()
         sb.append(MANIFEST_MAGIC).append('\n')
         for (entry in entries.values.sortedBy { it.path }) {
+            val history = entry.history.joinToString(",") { "${it.hash}@${it.timestamp}" }
             sb.append(URLEncoder.encode(entry.path, "UTF-8")).append('\t')
                 .append(entry.partition.name).append('\t')
                 .append(entry.modelId ?: "-").append('\t')
                 .append(entry.pinned.name).append('\t')
                 .append(entry.created).append('\t')
                 .append(entry.updated).append('\t')
-                .append(entry.version).append('\t')
-                .append(entry.sha256).append('\t')
                 .append(entry.size).append('\t')
-                .append(if (entry.trashed) "1" else "0").append('\n')
+                .append(if (entry.trashed) "1" else "0").append('\t')
+                .append(history).append('\t')
+                .append((entry.version - 1).coerceAtLeast(0)).append('\n')
         }
         return sb.toString().toByteArray(StandardCharsets.UTF_8)
     }
@@ -303,11 +370,24 @@ class TmpStore private constructor(
             throw TmpWrongPassword()
         }
         val lines = String(plain, StandardCharsets.UTF_8).split('\n')
-        if (lines.firstOrNull() != MANIFEST_MAGIC) throw TmpException("bad TMP manifest")
+        when (lines.firstOrNull()) {
+            MANIFEST_MAGIC -> parseV2(lines)
+            LEGACY_MANIFEST_MAGIC -> migrateV1(lines)
+            else -> throw TmpException("bad TMP manifest")
+        }
+    }
+
+    private fun parseV2(lines: List<String>) {
         for (line in lines.drop(1)) {
             if (line.isBlank()) continue
             val fields = line.split('\t')
             if (fields.size != 10) throw TmpException("bad TMP manifest line")
+            val history = fields[8].split(',').filter { it.isNotBlank() }.map {
+                val parts = it.split('@')
+                VersionRef(parts[0], parts.getOrElse(1) { "0" }.toLong())
+            }
+            if (history.isEmpty()) continue
+            val current = fields[9].toInt().coerceIn(0, history.lastIndex)
             val entry = TmpEntry(
                 path = URLDecoder.decode(fields[0], "UTF-8"),
                 partition = TmpPartition.valueOf(fields[1]),
@@ -315,13 +395,59 @@ class TmpStore private constructor(
                 pinned = PinMode.valueOf(fields[3]),
                 created = fields[4].toLong(),
                 updated = fields[5].toLong(),
-                version = fields[6].toInt(),
-                sha256 = fields[7],
-                size = fields[8].toLong(),
-                trashed = fields[9] == "1",
+                size = fields[6].toLong(),
+                trashed = fields[7] == "1",
+                history = history,
+                version = current + 1,
+                sha256 = history[current].hash,
             )
             entries[entry.path] = entry
         }
+    }
+
+    /** One-time conversion from the per-path layout to content-addressed blobs. */
+    private fun migrateV1(lines: List<String>) {
+        for (line in lines.drop(1)) {
+            if (line.isBlank()) continue
+            val fields = line.split('\t')
+            if (fields.size != 10) throw TmpException("bad legacy manifest line")
+            val path = URLDecoder.decode(fields[0], "UTF-8")
+            val partition = TmpPartition.valueOf(fields[1])
+            val modelId = if (fields[2] == "-") null else fields[2]
+            val pinned = PinMode.valueOf(fields[3])
+            val created = fields[4].toLong()
+            val updated = fields[5].toLong()
+            val version = fields[6].toInt()
+            val size = fields[8].toLong()
+            val trashed = fields[9] == "1"
+
+            val dir = root.resolve("data").resolve(idFor(path))
+            val history = ArrayList<VersionRef>()
+            for (v in 1..version) {
+                val file = dir.resolve("$v.tmpc")
+                if (!Files.exists(file)) continue
+                val plain = TmpContainer.readAllFromFile(file, key)
+                val hash = TmpCrypto.sha256Hex(plain)
+                ensureBlob(hash, plain, compressionLevels[partition] ?: 6)
+                history.add(VersionRef(hash, Files.getLastModifiedTime(file).toMillis()))
+            }
+            if (history.isEmpty()) continue
+            val entry = TmpEntry(
+                path = path,
+                partition = partition,
+                modelId = modelId,
+                version = history.size,
+                size = size,
+                sha256 = history.last().hash,
+                pinned = pinned,
+                created = created,
+                updated = updated,
+                trashed = trashed,
+                history = history,
+            )
+            entries[entry.path] = entry
+        }
+        persistManifest()
     }
 
     private fun writeAtomic(target: Path, bytes: ByteArray) {
