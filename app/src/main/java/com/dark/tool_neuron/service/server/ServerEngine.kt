@@ -1,11 +1,13 @@
 package com.dark.tool_neuron.service.server
 
+import android.util.Log
 import com.dark.gguf_lib.GGMLEngine
 import com.dark.gguf_lib.models.GenerationEvent
 import kotlinx.coroutines.flow.Flow
 import org.json.JSONObject
 
 class ServerEngine {
+    private val tag = "ServerEngine"
 
     private val engine = GGMLEngine()
     @Volatile private var loadedModelId: String = ""
@@ -77,11 +79,7 @@ class ServerEngine {
 
         val nWindow = cfg.optInt("kvWindow", 0)
         if (nWindow > 0) {
-            engine.setKvPolicy(
-                nSink = cfg.optInt("kvSink", 4),
-                nWindow = nWindow,
-                evictAtFull = cfg.optBoolean("kvEvictAtFull", true),
-            )
+            Log.w(tag, "kvWindow=$nWindow ignored: sliding window is disabled for all models")
         }
 
         val system = cfg.optString("systemPrompt", "")
