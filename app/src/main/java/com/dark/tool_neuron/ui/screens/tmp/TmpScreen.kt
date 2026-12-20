@@ -1,5 +1,6 @@
 package com.dark.tool_neuron.ui.screens.tmp
 
+import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -34,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -95,11 +98,17 @@ private fun TmpUnlock(state: TmpUiState, viewModel: TmpViewModel) {
 
 @Composable
 private fun TmpBrowser(state: TmpUiState, viewModel: TmpViewModel) {
+    val context = LocalContext.current
+    val models by viewModel.models.collectAsStateWithLifecycle()
     var newName by remember { mutableStateOf("") }
+    var searchText by remember { mutableStateOf("") }
+    var showModelPicker by remember { mutableStateOf(false) }
+    var copyPath by remember { mutableStateOf<String?>(null) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             TmpPartition.entries.forEach { partition ->
@@ -107,6 +116,48 @@ private fun TmpBrowser(state: TmpUiState, viewModel: TmpViewModel) {
                     selected = state.partition == partition,
                     onClick = { viewModel.select(partition, state.modelId) },
                     label = { Text(partition.name.lowercase()) },
+                )
+            }
+            if (state.partition != TmpPartition.MEMORY) {
+                TextButton(onClick = { showModelPicker = true }) {
+                    Text(state.modelId ?: "Select model")
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedTextField(
+                value = searchText,
+                onValueChange = { searchText = it },
+                label = { Text("Search") },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = { viewModel.search(searchText) }) { Text("Find") }
+        }
+
+        if (state.searchResults.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CaptionText(
+                    text = "${state.searchResults.size} result(s)",
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { viewModel.clearSearch() }) { Text("Clear") }
+            }
+            state.searchResults.take(6).forEach { hit ->
+                Text(
+                    text = "${hit.path}:${hit.line} — ${hit.snippet}",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { viewModel.open(hit.path) }
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
                 )
             }
         }
@@ -154,6 +205,9 @@ private fun TmpBrowser(state: TmpUiState, viewModel: TmpViewModel) {
                                     )
                                 },
                             ) { Text(if (entry.pinned == PinMode.ALWAYS) "Unpin" else "Pin") }
+                            if (state.partition != TmpPartition.MEMORY) {
+                                TextButton(onClick = { copyPath = entry.path }) { Text("Copy") }
+                            }
                             TextButton(onClick = { viewModel.trash(entry.path) }) { Text("Trash") }
                         }
                     },
@@ -171,6 +225,16 @@ private fun TmpBrowser(state: TmpUiState, viewModel: TmpViewModel) {
                 CaptionText(text = path, modifier = Modifier.weight(1f))
                 TextButton(onClick = { viewModel.save() }) { Text("Save") }
                 TextButton(onClick = { viewModel.save(WriteMode.APPEND) }) { Text("Append") }
+                TextButton(
+                    onClick = {
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TITLE, path.substringAfterLast('/'))
+                            putExtra(Intent.EXTRA_TEXT, state.openContent)
+                        }
+                        context.startActivity(Intent.createChooser(intent, "Export"))
+                    },
+                ) { Text("Export") }
             }
             OutlinedTextField(
                 value = state.openContent,
@@ -197,5 +261,53 @@ private fun TmpBrowser(state: TmpUiState, viewModel: TmpViewModel) {
                 enabled = newName.isNotBlank(),
             ) { Text("New") }
         }
+    }
+
+    if (showModelPicker) {
+        AlertDialog(
+            onDismissRequest = { showModelPicker = false },
+            title = { Text("Model") },
+            text = {
+                Column {
+                    TextButton(
+                        onClick = { viewModel.selectModel(null); showModelPicker = false },
+                    ) { Text("None (shared)") }
+                    models.forEach { model ->
+                        TextButton(
+                            onClick = { viewModel.selectModel(model.id); showModelPicker = false },
+                        ) { Text("${model.name} (${model.id})") }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showModelPicker = false }) { Text("Close") }
+            },
+        )
+    }
+
+    copyPath?.let { path ->
+        AlertDialog(
+            onDismissRequest = { copyPath = null },
+            title = { Text("Copy to model") },
+            text = {
+                Column {
+                    if (models.isEmpty()) {
+                        Text("No installed models found.")
+                    } else {
+                        models.forEach { model ->
+                            TextButton(
+                                onClick = {
+                                    viewModel.copyToModel(path, model.id)
+                                    copyPath = null
+                                },
+                            ) { Text("${model.name} (${model.id})") }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { copyPath = null }) { Text("Cancel") }
+            },
+        )
     }
 }

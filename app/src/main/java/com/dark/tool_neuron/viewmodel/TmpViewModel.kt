@@ -7,6 +7,8 @@ import com.dark.tool_neuron.tmp.PinMode
 import com.dark.tool_neuron.tmp.TmpPartition
 import com.dark.tool_neuron.tmp.TmpSession
 import com.dark.tool_neuron.tmp.TmpUiState
+import com.dark.tool_neuron.model.ModelInfo
+import com.dark.tool_neuron.repo.ModelRepository
 import com.dark.tool_neuron.tmp.WriteMode
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -18,6 +20,7 @@ import javax.inject.Inject
 @HiltViewModel
 class TmpViewModel @Inject constructor(
     @param:ApplicationContext context: Context,
+    modelRepo: ModelRepository,
 ) : ViewModel() {
 
     private val session = TmpSession(
@@ -27,6 +30,8 @@ class TmpViewModel @Inject constructor(
 
     private val _state = MutableStateFlow(session.state)
     val state: StateFlow<TmpUiState> = _state.asStateFlow()
+
+    val models: StateFlow<List<ModelInfo>> = modelRepo.models
 
     fun create(password: String) {
         _state.value = session.create(password.toCharArray())
@@ -70,6 +75,18 @@ class TmpViewModel @Inject constructor(
 
     fun copyToModel(path: String, modelId: String) {
         _state.value = session.copyToModel(path, modelId)
+    }
+
+    fun selectModel(modelId: String?) {
+        _state.value = session.setModel(modelId)
+    }
+
+    fun search(query: String) {
+        _state.value = session.search(query)
+    }
+
+    fun clearSearch() {
+        _state.value = session.clearSearch()
     }
 
     override fun onCleared() {

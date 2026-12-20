@@ -73,6 +73,30 @@ class TmpSessionTest {
     }
 
     @Test
+    fun searchFindsCurrentPartition() {
+        val session = TmpSession(root())
+        session.create("pw".toCharArray())
+        session.select(TmpPartition.LORE, "m1")
+        session.newFile("world", "the silver key")
+
+        val state = session.search("silver key")
+
+        assertEquals(1, state.searchResults.size)
+        assertEquals("models/m1/lore/world.md", state.searchResults[0].path)
+    }
+
+    @Test
+    fun memoryCannotBeCopied() {
+        val session = TmpSession(root())
+        session.create("pw".toCharArray())
+        session.newFile("p", "x")
+
+        val state = session.copyToModel("memory/p.md", "m1")
+
+        assertTrue(state.message?.contains("shared") == true)
+    }
+
+    @Test
     fun trashHidesFile() {
         val session = TmpSession(root())
         session.create("pw".toCharArray())

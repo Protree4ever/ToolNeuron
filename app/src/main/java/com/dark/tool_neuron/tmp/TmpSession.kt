@@ -12,6 +12,8 @@ data class TmpUiState(
     val openContent: String = "",
     val usage: Long = 0L,
     val quota: Long = 0L,
+    val searchQuery: String = "",
+    val searchResults: List<TmpSearchHit> = emptyList(),
     val message: String? = null,
 )
 
@@ -64,6 +66,8 @@ class TmpSession(
             modelId = modelId,
             openPath = null,
             openContent = "",
+            searchQuery = "",
+            searchResults = emptyList(),
         )
         return refresh()
     }
@@ -119,10 +123,27 @@ class TmpSession(
     fun copyToModel(srcPath: String, targetModelId: String): TmpUiState = runCatching {
         val t = tools ?: throw TmpException("locked")
         val (partition, _, rel) = parse(srcPath)
+        if (partition == TmpPartition.MEMORY) throw TmpException("memory is shared; nothing to copy")
         t.copyAsUser(srcPath, partition, targetModelId, rel)
         state = state.copy(message = "Copied to $targetModelId")
         refresh()
     }.getOrElse { state.copy(message = it.message ?: "Copy failed") }
+
+    fun setModel(modelId: String?): TmpUiState = select(state.partition, modelId)
+
+    fun search(query: String): TmpUiState = runCatching {
+        val t = tools ?: throw TmpException("locked")
+        state = state.copy(
+            searchQuery = query,
+            searchResults = t.search(query, state.partition, state.modelId, limit = 20),
+        )
+        state
+    }.getOrElse { state.copy(message = it.message ?: "Search failed") }
+
+    fun clearSearch(): TmpUiState {
+        state = state.copy(searchQuery = "", searchResults = emptyList())
+        return state
+    }
 
     fun flush() {
         tools?.flushIndex()
