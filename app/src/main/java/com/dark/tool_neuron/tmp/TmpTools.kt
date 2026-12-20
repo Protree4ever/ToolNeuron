@@ -218,6 +218,11 @@ class TmpTools(
 
     fun usage(partition: TmpPartition, modelId: String? = null): Long = store.usage(partition, modelId)
 
+    fun pathOf(partition: TmpPartition, modelId: String?, relPath: String): String =
+        store.logicalPathOf(partition, modelId, relPath)
+
+    fun quotaFor(partition: TmpPartition): TmpQuota? = quotas[partition]
+
     /** Persist the keyword index (call on pause/background). */
     fun flushIndex() {
         index?.save()

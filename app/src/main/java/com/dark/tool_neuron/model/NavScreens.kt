@@ -41,6 +41,7 @@ sealed class NavScreens(val route: String) {
     object SettingsVision : NavScreens("settings_vision")
     object SettingsPlugins : NavScreens("settings_plugins")
     object Storage : NavScreens("storage")
+    object Tmp : NavScreens("tmp")
     object ImageTask : NavScreens("image_task")
     object RagDebug : NavScreens("rag_debug")
     object ServerScreen : NavScreens("server_screen")

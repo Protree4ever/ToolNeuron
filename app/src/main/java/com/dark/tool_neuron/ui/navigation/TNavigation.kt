@@ -33,6 +33,7 @@ import com.dark.tool_neuron.ui.screens.settings.SettingsScreen
 import com.dark.tool_neuron.ui.screens.settings.SettingsSectionScreen
 import com.dark.tool_neuron.ui.screens.settings.SettingsThemingScreen
 import com.dark.tool_neuron.ui.screens.storage.StorageScreen
+import com.dark.tool_neuron.ui.screens.tmp.TmpScreen
 import com.dark.tool_neuron.ui.screens.password_screen.PasswordScreen
 import com.dark.tool_neuron.ui.screens.guide.AppGuideScreen
 import com.dark.tool_neuron.ui.screens.guide.GuideChatScreen
@@ -69,6 +70,7 @@ import com.dark.tool_neuron.viewmodel.SettingsViewModel
 import com.dark.tool_neuron.viewmodel.ThemingViewModel
 import com.dark.tool_neuron.viewmodel.SetupViewModel
 import com.dark.tool_neuron.viewmodel.StorageViewModel
+import com.dark.tool_neuron.viewmodel.TmpViewModel
 
 @Composable
 fun TNavigation(
@@ -352,6 +354,11 @@ fun TNavigation(
                 onOpenStore = { navController.navigate(NavScreens.ModelStore.route) },
             )
         }
+        composable(NavScreens.Tmp.route) {
+            val tmpViewModel: TmpViewModel = hiltViewModel()
+            TmpScreen(innerPadding = innerPadding, viewModel = tmpViewModel)
+        }
+
         composable(NavScreens.Storage.route) {
             val viewModel: StorageViewModel = hiltViewModel()
             StorageScreen(

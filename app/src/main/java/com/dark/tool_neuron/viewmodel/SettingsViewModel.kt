@@ -190,6 +190,13 @@ class SettingsViewModel @Inject constructor(
                 icon = TnIcons.Edit,
                 onClick = { _navEvents.tryEmit(NavScreens.ModelManager.route) },
             ),
+            SettingsItem.Action(
+                id = "open_tmp",
+                title = "Memory Path",
+                subtitle = "Encrypted Memory, Notes and Lore",
+                icon = TnIcons.Database,
+                onClick = { _navEvents.tryEmit(NavScreens.Tmp.route) },
+            ),
         ),
     )
 
