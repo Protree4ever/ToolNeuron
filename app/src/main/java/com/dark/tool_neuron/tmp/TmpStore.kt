@@ -34,6 +34,7 @@ class TmpStore private constructor(
     private var iterations: Int,
     private val chunkSize: Int,
     private val deriver: TmpKeyDeriver,
+    private val compressionLevels: Map<TmpPartition, Int>,
 ) {
     private val lock = Any()
     private val entries = LinkedHashMap<String, TmpEntry>()
@@ -46,6 +47,13 @@ class TmpStore private constructor(
         private const val HEADER_BYTES = 4 + 1 + 4 + TmpCrypto.SALT_BYTES
         private const val MANIFEST_MAGIC = "TMPM1"
 
+        /** Per-partition DEFLATE levels: Memory/Notes 7, Lore 9 (smallest, slower). */
+        val DEFAULT_LEVELS: Map<TmpPartition, Int> = mapOf(
+            TmpPartition.MEMORY to 7,
+            TmpPartition.NOTES to 7,
+            TmpPartition.LORE to 9,
+        )
+
         fun isInitialized(root: Path): Boolean = Files.exists(root.resolve(HEADER_FILE))
 
         fun create(
@@ -54,17 +62,23 @@ class TmpStore private constructor(
             chunkSize: Int = TmpContainer.DEFAULT_CHUNK_SIZE,
             iterations: Int = TmpCrypto.DEFAULT_ITERATIONS,
             deriver: TmpKeyDeriver = Pbkdf2Deriver,
+            compressionLevels: Map<TmpPartition, Int> = DEFAULT_LEVELS,
         ): TmpStore {
             Files.createDirectories(root.resolve("data"))
             val salt = TmpCrypto.newSalt()
             val key = TmpCrypto.deriveKey(password, salt, iterations, deriver)
-            val store = TmpStore(root, key, salt, iterations, chunkSize, deriver)
+            val store = TmpStore(root, key, salt, iterations, chunkSize, deriver, compressionLevels)
             store.writeHeader()
             store.persistManifest()
             return store
         }
 
-        fun open(root: Path, password: CharArray, deriver: TmpKeyDeriver = Pbkdf2Deriver): TmpStore {
+        fun open(
+            root: Path,
+            password: CharArray,
+            deriver: TmpKeyDeriver = Pbkdf2Deriver,
+            compressionLevels: Map<TmpPartition, Int> = DEFAULT_LEVELS,
+        ): TmpStore {
             val headerPath = root.resolve(HEADER_FILE)
             if (!Files.exists(headerPath)) throw TmpException("TMP is not initialized at $root")
             val bytes = Files.readAllBytes(headerPath)
@@ -80,7 +94,7 @@ class TmpStore private constructor(
             buf.get(salt)
 
             val key = TmpCrypto.deriveKey(password, salt, iterations, deriver)
-            val store = TmpStore(root, key, salt, iterations, TmpContainer.DEFAULT_CHUNK_SIZE, deriver)
+            val store = TmpStore(root, key, salt, iterations, TmpContainer.DEFAULT_CHUNK_SIZE, deriver, compressionLevels)
             store.loadManifest()
             return store
         }
@@ -105,7 +119,10 @@ class TmpStore private constructor(
         val version = (existing?.version ?: 0) + 1
         val dir = root.resolve("data").resolve(idFor(path))
         Files.createDirectories(dir)
-        writeAtomic(dir.resolve("$version.tmpc"), TmpContainer.write(payload, key, chunkSize))
+        writeAtomic(
+            dir.resolve("$version.tmpc"),
+            TmpContainer.write(payload, key, chunkSize, compressionLevels[partition] ?: 6),
+        )
 
         val now = System.currentTimeMillis()
         val entry = TmpEntry(
@@ -203,7 +220,10 @@ class TmpStore private constructor(
                     val file = dir.resolve("$version.tmpc")
                     if (!Files.exists(file)) continue
                     val plain = TmpContainer.readAllFromFile(file, key)
-                    writeAtomic(file, TmpContainer.write(plain, newKey, chunkSize))
+                    writeAtomic(
+                        file,
+                        TmpContainer.write(plain, newKey, chunkSize, compressionLevels[entry.partition] ?: 6),
+                    )
                 }
             }
             key = newKey

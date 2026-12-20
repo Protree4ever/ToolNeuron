@@ -98,6 +98,40 @@ class TmpStoreTest {
     }
 
     @Test
+    fun compressionLevelChangesStoredSize() {
+        val text = "The quick brown fox jumps over the lazy dog. ".repeat(4000).toByteArray()
+        val fastRoot = folder.newFolder("fast").toPath()
+        val bestRoot = folder.newFolder("best").toPath()
+
+        TmpStore.create(
+            fastRoot, "pw".toCharArray(),
+            compressionLevels = mapOf(TmpPartition.MEMORY to 1, TmpPartition.NOTES to 1, TmpPartition.LORE to 1),
+        ).write(TmpPartition.LORE, "m", "a.md", text)
+
+        TmpStore.create(
+            bestRoot, "pw".toCharArray(),
+            compressionLevels = mapOf(TmpPartition.MEMORY to 9, TmpPartition.NOTES to 9, TmpPartition.LORE to 9),
+        ).write(TmpPartition.LORE, "m", "a.md", text)
+
+        val fast = dirSize(fastRoot.resolve("data"))
+        val best = dirSize(bestRoot.resolve("data"))
+        assertTrue("level 9 ($best) should not be larger than level 1 ($fast)", best <= fast)
+    }
+
+    private fun dirSize(path: Path): Long {
+        var total = 0L
+        val stream = java.nio.file.Files.walk(path)
+        try {
+            stream.forEach { file ->
+                if (java.nio.file.Files.isRegularFile(file)) total += java.nio.file.Files.size(file)
+            }
+        } finally {
+            stream.close()
+        }
+        return total
+    }
+
+    @Test
     fun tocMarksPinned() {
         val store = TmpStore.create(root(), "pw".toCharArray())
         store.write(
