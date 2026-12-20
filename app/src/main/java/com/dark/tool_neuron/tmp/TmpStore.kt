@@ -286,11 +286,47 @@ class TmpStore private constructor(
                 val plain = TmpContainer.readAllFromFile(file, key)
                 writeAtomic(file, TmpContainer.write(plain, newKey, chunkSize, 6))
             }
+            val indexDir = root.resolve("index")
+            if (Files.isDirectory(indexDir)) {
+                val files = ArrayList<Path>()
+                val stream = Files.list(indexDir)
+                try {
+                    stream.forEach { if (it.fileName.toString().endsWith(".tmpc")) files.add(it) }
+                } finally {
+                    stream.close()
+                }
+                for (file in files) {
+                    val plain = TmpContainer.readAllFromFile(file, key)
+                    writeAtomic(file, TmpContainer.write(plain, newKey, chunkSize, 6))
+                }
+            }
             key = newKey
             salt = newSalt
             writeHeader()
             persistManifest()
         }
+    }
+
+    fun readBlob(hash: String): ByteArray? = synchronized(lock) {
+        val file = blobPath(hash)
+        if (!Files.exists(file)) null else TmpContainer.readAllFromFile(file, key)
+    }
+
+    /** Encrypted auxiliary data (search index). */
+    fun writeAux(name: String, bytes: ByteArray) {
+        if (name.contains('/') || name.contains('\\')) throw TmpException("bad aux name")
+        synchronized(lock) {
+            writeAtomic(
+                root.resolve("index").resolve("$name.tmpc"),
+                TmpContainer.write(bytes, key, chunkSize, 6),
+            )
+        }
+    }
+
+    fun readAux(name: String): ByteArray? = synchronized(lock) {
+        if (name.contains('/') || name.contains('\\')) throw TmpException("bad aux name")
+        val file = root.resolve("index").resolve("$name.tmpc")
+        if (!Files.exists(file)) null else TmpContainer.readAllFromFile(file, key)
     }
 
     private fun blobPath(hash: String): Path = root.resolve("blobs").resolve("$hash.tmpc")

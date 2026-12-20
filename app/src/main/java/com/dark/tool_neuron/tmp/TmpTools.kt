@@ -41,6 +41,7 @@ class TmpTools(
     private val store: TmpStore,
     private val audit: TmpAudit = TmpAudit.NONE,
     private val quotas: Map<TmpPartition, TmpQuota> = DEFAULT_QUOTAS,
+    private val index: TmpIndex? = null,
     private val maxSearchFiles: Int = 200,
 ) {
     companion object {
@@ -118,6 +119,7 @@ class TmpTools(
         }
 
         val entry = store.write(partition, modelId, relPath, bytes, mode)
+        index?.add(entry.sha256, content)
         audit.record(
             TmpAuditEvent(System.currentTimeMillis(), modelId, "write", entry.path, bytes.size, entry.sha256),
         )
@@ -170,6 +172,14 @@ class TmpTools(
         modelId: String? = null,
         limit: Int = 10,
     ): List<TmpSearchHit> {
+        index?.let { idx ->
+            val hits = idx.search(query, partition, modelId, limit)
+            audit.record(
+                TmpAuditEvent(System.currentTimeMillis(), modelId, "search", partition.dir, hits.size, null),
+            )
+            return hits
+        }
+
         val needle = query.lowercase()
         val hits = ArrayList<TmpSearchHit>(limit)
         var scanned = 0
@@ -207,6 +217,11 @@ class TmpTools(
     }
 
     fun usage(partition: TmpPartition, modelId: String? = null): Long = store.usage(partition, modelId)
+
+    /** Persist the keyword index (call on pause/background). */
+    fun flushIndex() {
+        index?.save()
+    }
 
     private fun modelOf(path: String): String? {
         if (!path.startsWith("models/")) return null
