@@ -68,4 +68,44 @@ class TmpPromptBuilderTest {
 
         assertTrue(context.indexBlock.contains("todo.md"))
     }
+
+    @Test
+    fun staticBlockIncludesWholeVault() {
+        val store = TmpStore.create(root(), "pw".toCharArray())
+        store.write(TmpPartition.MEMORY, null, "profile.md", "alpha".toByteArray())
+        store.write(TmpPartition.NOTES, "m1", "notes.md", "beta".toByteArray())
+        store.write(TmpPartition.LORE, "m1", "world.md", "gamma".toByteArray())
+
+        val static = TmpPromptBuilder(store).buildStatic("m1")
+
+        assertTrue(static.contains("alpha"))
+        assertTrue(static.contains("beta"))
+        assertTrue(static.contains("gamma"))
+        assertTrue(static.contains("<tmp_file path=\"memory/profile.md\">"))
+        assertTrue(static.contains("<tmp_file path=\"models/m1/lore/world.md\">"))
+    }
+
+    @Test
+    fun staticBlockExcludesPersonaDuplicate() {
+        val store = TmpStore.create(root(), "pw".toCharArray())
+        store.write(
+            TmpPartition.NOTES, "m1", TmpTools.PERSONA_FILE,
+            "PERSONA_ONLY_TOKEN".toByteArray(),
+        )
+
+        val static = TmpPromptBuilder(store).buildStatic("m1")
+
+        assertFalse(static.contains("PERSONA_ONLY_TOKEN"))
+    }
+
+    @Test
+    fun staticBlockMarksOversizeInsteadOfTruncating() {
+        val store = TmpStore.create(root(), "pw".toCharArray())
+        store.write(TmpPartition.MEMORY, null, "big.md", "x".repeat(10_000).toByteArray())
+
+        val static = TmpPromptBuilder(store).buildStatic("m1", maxChars = 100)
+
+        assertTrue(static.contains("tmp_omitted"))
+        assertFalse(static.contains("xxxx"))
+    }
 }
