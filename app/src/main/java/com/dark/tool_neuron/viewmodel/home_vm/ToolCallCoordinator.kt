@@ -44,6 +44,7 @@ class ToolCallCoordinator @Inject constructor(
     ): List<ToolDef> {
         val pluginTools = if (webOn) enabledTools() else emptyList()
         val tmpTools = tmpRuntime.tools?.let { TmpTools.SPECS }.orEmpty()
+        val persona = tmpRuntime.personaPrompt(activeModelId())
         val tmpPrompt = tmpRuntime.promptBlock(activeModelId(), userMessage)
         Log.i(
             TAG,
@@ -57,7 +58,7 @@ class ToolCallCoordinator @Inject constructor(
                 append(TMP_TOOL_GUIDANCE)
             }
         }
-        val combined = listOf(userSystemPrompt, guidance, tmpPrompt)
+        val combined = listOf(userSystemPrompt, persona, guidance, tmpPrompt)
             .filter { it.isNotBlank() }
             .joinToString("\n\n")
         InferenceClient.setSystemPrompt(combined)
@@ -132,7 +133,16 @@ class ToolCallCoordinator @Inject constructor(
             } else {
                 runCatching {
                     withContext(Dispatchers.IO) {
-                        tools.execute(call.name, call.argsJson, activeModelId())
+                        if (call.name == "tmp_recall") {
+                            val args = runCatching { JSONObject(call.argsJson) }.getOrDefault(JSONObject())
+                            tmpRuntime.recall(
+                                query = args.optString("query"),
+                                modelId = activeModelId(),
+                                limit = args.optInt("limit", 5),
+                            )
+                        } else {
+                            tools.execute(call.name, call.argsJson, activeModelId())
+                        }
                     }
                 }.getOrElse { t -> JSONObject().put("error", t.message ?: "tool error").toString() }
             }

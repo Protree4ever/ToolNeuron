@@ -74,6 +74,12 @@ class InferenceService : Service() {
 
     @Volatile
     private var loadedContextSize = 4096
+
+    @Volatile
+    private var loadedModelPath: String? = null
+
+    @Volatile
+    private var loadedConfigJson: String? = null
     private val ttsLock = Any()
     private val sttLock = Any()
     private var tts: OfflineTts? = null
@@ -371,6 +377,8 @@ class InferenceService : Service() {
                     if (engine.isLoaded) engine.unload()
                     val config = parseConfig(configJson)
                     loadedContextSize = config.optInt("contextSize", 4096)
+                    loadedModelPath = modelPath
+                    loadedConfigJson = configJson
                     Log.i(
                         TAG,
                         "policy: swaFull=${EngineDefaults.SWA_FULL} neverTruncate=${EngineDefaults.NEVER_TRUNCATE}",
@@ -416,6 +424,8 @@ class InferenceService : Service() {
                     if (engine.isLoaded) engine.unload()
                     val config = parseConfig(configJson)
                     loadedContextSize = config.optInt("contextSize", 4096)
+                    loadedModelPath = null
+                    loadedConfigJson = null
                     // See loadModel above — pre-set thread mode to avoid the
                     // post-load threadpool rebuild.
                     engine.setThreadMode(config.optInt("threadMode", 1))
@@ -438,6 +448,42 @@ class InferenceService : Service() {
                     safeCallback(callback) { it.onError("Out of memory") }
                 } catch (e: Exception) {
                     safeCallback(callback) { it.onError(e.message ?: "Unknown error") }
+                }
+            }
+        }
+
+        override fun resizeContext(contextSize: Int, callback: IModelLoadCallback) {
+            val path = loadedModelPath
+            if (path == null) {
+                safeCallback(callback) {
+                    it.onError("Context resize needs a model loaded from a file path")
+                }
+                return
+            }
+            val clamped = contextSize.coerceIn(512, 131_072)
+            scope.launch {
+                try {
+                    val config = parseConfig(loadedConfigJson ?: "{}")
+                    if (engine.isLoaded) engine.unload()
+                    val success = engine.load(
+                        path = path,
+                        contextSize = clamped,
+                        flashAttn = config.optBoolean("flashAttn", true),
+                        cacheTypeK = config.optString("cacheTypeK", "q8_0"),
+                        cacheTypeV = config.optString("cacheTypeV", "q8_0"),
+                    )
+                    if (success) {
+                        loadedContextSize = clamped
+                        loadedConfigJson = JSONObject(loadedConfigJson ?: "{}")
+                            .put("contextSize", clamped)
+                            .toString()
+                        updateNotification("Context resized to $clamped")
+                        safeCallback(callback) { it.onSuccess(engine.getModelInfoJson() ?: "{}") }
+                    } else {
+                        safeCallback(callback) { it.onError("Context resize failed") }
+                    }
+                } catch (e: Exception) {
+                    safeCallback(callback) { it.onError(e.message ?: "Context resize failed") }
                 }
             }
         }

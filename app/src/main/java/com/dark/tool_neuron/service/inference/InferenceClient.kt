@@ -460,6 +460,14 @@ object InferenceClient {
         }
     }
 
+    suspend fun resizeContext(contextSize: Int): Result<String> {
+        val svc = ensureBound()
+        return suspendCancellableCoroutine { cont ->
+            trackLoad(cont)
+            svc.resizeContext(contextSize, loadCallback(cont))
+        }
+    }
+
     suspend fun unloadModel() {
         _isModelLoaded.value = false
         try { ensureBound().unloadModel() } catch (_: Exception) {}

@@ -4,6 +4,10 @@ import android.app.Application
 import android.net.Uri
 import android.util.Log
 import com.dark.gguf_lib.ImageQuality
+import com.dark.tool_neuron.ctx.ContextAssembler
+import com.dark.tool_neuron.ctx.ContextStrategy
+import com.dark.tool_neuron.ctx.ContextTurn
+import com.dark.tool_neuron.ctx.ContextTurnKind
 import com.dark.tool_neuron.data.AppPreferences
 import com.dark.tool_neuron.model.ChatMessage
 import com.dark.tool_neuron.model.Citation
@@ -315,47 +319,50 @@ class InferenceCoordinator @Inject constructor(
         messages: List<ChatMessage>,
         vlmLastUserId: String? = null,
     ): String {
-        val marker = if (vlmLastUserId != null) InferenceClient.getVlmDefaultMarker() else ""
-        val arr = JSONArray()
-        messages.forEach { msg ->
-            // Pre-compaction messages stay in the UI but never re-enter the
-            // model context. The CompactSummary card that replaced them is
-            // the only anchor the model sees for that chunk of history.
-            if (msg.archivedByCompactId != null) return@forEach
-            if (msg.kind == MessageKind.CompactSummary) {
-                arr.put(JSONObject().apply {
-                    put("role", ROLE_ASSISTANT)
-                    put("content", msg.content)
-                })
-                return@forEach
-            }
-            when (msg.role) {
-                ROLE_USER, ROLE_ASSISTANT, ROLE_TOOL -> {
-                    // Web-search assistant cards carry the user's query in
-                    // msg.content (used by the card Header). The actual
-                    // synthesized answer lives in msg.webSearchState. The LLM
-                    // must see the answer, not the echoed query. Skip the
-                    // card entirely if the run never produced one (in-flight,
-                    // cancelled, failed) so the model doesn't get a junk
-                    // assistant turn.
-                    val effectiveContent = if (msg.webSearchRunId != null) {
+        val vlmMarker = if (vlmLastUserId != null) InferenceClient.getVlmDefaultMarker() else ""
+        val turns = messages.mapNotNull { msg ->
+            if (msg.archivedByCompactId != null) return@mapNotNull null
+            when {
+                msg.kind == MessageKind.CompactSummary ->
+                    ContextTurn(ROLE_ASSISTANT, msg.content, kind = ContextTurnKind.SUMMARY)
+                msg.role == ROLE_USER || msg.role == ROLE_ASSISTANT || msg.role == ROLE_TOOL -> {
+                    val effective = if (msg.webSearchRunId != null) {
                         val answer = WebSearchUiState.fromJson(msg.webSearchState).answer.trim()
-                        if (answer.isEmpty()) return@forEach
+                        if (answer.isEmpty()) return@mapNotNull null
                         answer
-                    } else if (msg.id == vlmLastUserId && marker.isNotEmpty()) {
-                        if (msg.content.isBlank()) marker else "$marker\n${msg.content}"
+                    } else if (msg.id == vlmLastUserId && vlmMarker.isNotEmpty()) {
+                        if (msg.content.isBlank()) vlmMarker else "$vlmMarker\n${msg.content}"
                     } else {
                         msg.content
                     }
-                    arr.put(JSONObject().apply {
-                        put("role", msg.role)
-                        put("content", effectiveContent)
-                        if (msg.role == ROLE_TOOL && msg.modelName.isNotEmpty()) {
-                            put("name", msg.modelName)
-                        }
-                    })
+                    ContextTurn(
+                        role = msg.role,
+                        content = effective,
+                        tokens = msg.tokenCount.takeIf { it > 0 } ?: ((effective.length + 3) / 4),
+                        kind = if (msg.role == ROLE_TOOL) ContextTurnKind.TOOL else ContextTurnKind.TEXT,
+                        name = if (msg.role == ROLE_TOOL && msg.modelName.isNotEmpty()) msg.modelName else null,
+                    )
                 }
+                else -> null
             }
+        }
+        val strategy = ContextStrategy.from(appPrefs.contextStrategy)
+        val budget = (modelSession.contextSize.value * 0.7).toInt().coerceAtLeast(512)
+        val lastUser = messages.lastOrNull { it.role == ROLE_USER }?.content.orEmpty()
+        val assembled = ContextAssembler.assemble(turns, strategy, budget, lastUser)
+        val arr = JSONArray()
+        assembled.marker?.let { marker ->
+            arr.put(JSONObject().apply {
+                put("role", "system")
+                put("content", marker)
+            })
+        }
+        assembled.turns.forEach { turn ->
+            arr.put(JSONObject().apply {
+                put("role", turn.role)
+                put("content", turn.content)
+                turn.name?.let { put("name", it) }
+            })
         }
         return arr.toString()
     }

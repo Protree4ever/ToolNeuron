@@ -45,6 +45,9 @@ class TmpTools(
     private val maxSearchFiles: Int = 200,
 ) {
     companion object {
+        /** Reserved per-model persona path inside Notes. */
+        const val PERSONA_FILE = "_self.md"
+
         val DEFAULT_QUOTAS: Map<TmpPartition, TmpQuota> = mapOf(
             TmpPartition.MEMORY to TmpQuota(2L * 1024 * 1024, 1L * 1024 * 1024, 256 * 1024),
             TmpPartition.NOTES to TmpQuota(20L * 1024 * 1024, 8L * 1024 * 1024, 512 * 1024),
@@ -86,6 +89,23 @@ class TmpTools(
                 "tmp_trash",
                 "Soft-delete a file (kept on disk).",
                 """{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}""",
+            ),
+            TmpToolSpec(
+                "tmp_recall",
+                "Recall verbatim passages from the Memory Path (ColBERT late interaction; " +
+                    "keyword fallback). Returns raw text, never summaries.",
+                """{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer"}},"required":["query"]}""",
+            ),
+            TmpToolSpec(
+                "tmp_self_read",
+                "Read this model's current self/persona description.",
+                """{"type":"object","properties":{}}""",
+            ),
+            TmpToolSpec(
+                "tmp_self_update",
+                "Rewrite this model's self/persona description. There is no size limit; " +
+                    "the user can see and revert every version.",
+                """{"type":"object","properties":{"content":{"type":"string"},"reason":{"type":"string"}},"required":["content"]}""",
             ),
         )
     }
@@ -223,6 +243,23 @@ class TmpTools(
 
     fun quotaFor(partition: TmpPartition): TmpQuota? = quotas[partition]
 
+    fun persona(modelId: String): String? {
+        val path = pathOf(TmpPartition.NOTES, modelId, PERSONA_FILE)
+        return runCatching { read(path, 0L, Int.MAX_VALUE) }.getOrNull()
+    }
+
+    fun writePersona(modelId: String, content: String, reason: String?): TmpEntry {
+        val entry = write(TmpPartition.NOTES, modelId, PERSONA_FILE, content, WriteMode.REPLACE)
+        pin(entry.path, PinMode.ALWAYS)
+        audit.record(
+            TmpAuditEvent(
+                System.currentTimeMillis(), modelId, "self-update", entry.path,
+                content.toByteArray(StandardCharsets.UTF_8).size, entry.sha256,
+            ),
+        )
+        return entry
+    }
+
     /** Dispatches a model-issued `tmp_*` call and returns a JSON result. */
     fun execute(name: String, argsJson: String, modelId: String? = null): String = runCatching {
         when (name) {
@@ -267,6 +304,17 @@ class TmpTools(
             "tmp_trash" -> {
                 val path = TmpToolJson.string(argsJson, "path") ?: throw TmpException("path is required")
                 entryJson(trash(path))
+            }
+            "tmp_self_read" -> {
+                val id = modelId ?: throw TmpException("model id is required")
+                """{"content":${TmpToolJson.quote(persona(id) ?: "")}}"""
+            }
+            "tmp_self_update" -> {
+                val id = modelId ?: throw TmpException("model id is required")
+                val content = TmpToolJson.string(argsJson, "content")
+                    ?: throw TmpException("content is required")
+                val reason = TmpToolJson.string(argsJson, "reason")
+                entryJson(writePersona(id, content, reason))
             }
             else -> throw TmpException("unknown tool: $name")
         }

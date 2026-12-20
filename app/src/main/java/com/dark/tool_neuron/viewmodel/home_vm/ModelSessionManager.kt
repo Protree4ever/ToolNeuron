@@ -63,6 +63,13 @@ class ModelSessionManager @Inject constructor(
 
     fun clearVlmAutoLoadError() { _vlmAutoLoadError.value = null }
 
+    suspend fun resizeContext(contextSize: Int): Boolean {
+        val clamped = contextSize.coerceIn(512, 131_072)
+        val result = InferenceClient.resizeContext(clamped)
+        if (result.isSuccess) _contextSize.value = clamped
+        return result.isSuccess
+    }
+
     // User's configured system prompt for the active model. ToolCallCoordinator
     // reads this on every send so it can re-apply it after tool-guidance swaps,
     // instead of clobbering it with an empty string.

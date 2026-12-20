@@ -39,6 +39,10 @@ class TmpViewModel @Inject constructor(
         _state.value = session.lock()
     }
 
+    fun savePersona(text: String) {
+        _state.value = session.writePersona(text)
+    }
+
     fun select(partition: TmpPartition, modelId: String?) {
         _state.value = session.select(partition, modelId)
     }

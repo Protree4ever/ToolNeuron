@@ -204,6 +204,10 @@ class AppPreferences @Inject constructor(
         get() = getString(KEY_PLUGIN_ONNX_EP, DEFAULT_PLUGIN_ONNX_EP)
         set(value) = putString(KEY_PLUGIN_ONNX_EP, value)
 
+    var contextStrategy: String
+        get() = getString(KEY_CONTEXT_STRATEGY, "FULL")
+        set(value) = putString(KEY_CONTEXT_STRATEGY, value)
+
     fun readAuthState(): AuthState {
         val sealed = getBytes(KEY_AUTH_STATE) ?: return AuthState.DEFAULT
         val plaintext = try {
@@ -278,6 +282,7 @@ class AppPreferences @Inject constructor(
         const val KEY_VLM_IMAGE_QUALITY = "vlm_image_quality"
         const val DEFAULT_VLM_IMAGE_QUALITY = "MEDIUM"
         const val KEY_THREAD_MODE = "thread_mode"
+        const val KEY_CONTEXT_STRATEGY = "context_strategy"
         const val DEFAULT_THREAD_MODE = 1
         const val THREAD_MODE_POWER_SAVING = 0
         const val THREAD_MODE_BALANCED = 1

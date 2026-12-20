@@ -14,6 +14,7 @@ data class TmpUiState(
     val quota: Long = 0L,
     val searchQuery: String = "",
     val searchResults: List<TmpSearchHit> = emptyList(),
+    val persona: String = "",
     val message: String? = null,
 )
 
@@ -147,6 +148,18 @@ class TmpSession(
 
     fun toolsOrNull(): TmpTools? = tools
 
+    fun storeOrNull(): TmpStore? = store
+
+    fun persona(modelId: String?): String? = modelId?.let { tools?.persona(it) }
+
+    fun writePersona(content: String, reason: String? = null): TmpUiState = runCatching {
+        val t = tools ?: throw TmpException("locked")
+        val id = state.modelId ?: throw TmpException("select a model first")
+        t.writePersona(id, content, reason)
+        state = state.copy(message = reason?.let { "Persona updated: $it" } ?: "Persona updated")
+        refresh()
+    }.getOrElse { state.copy(message = it.message ?: "Persona update failed") }
+
     fun promptBlock(modelId: String?, userMessage: String, budgetTokens: Int = 1200): String {
         val s = store ?: return ""
         return TmpPromptBuilder(s, index).build(modelId, userMessage, budgetTokens).block
@@ -170,6 +183,7 @@ class TmpSession(
             files = t.list(state.partition, state.modelId),
             usage = t.usage(state.partition, state.modelId),
             quota = t.quotaFor(state.partition)?.maxPartitionBytes ?: 0L,
+            persona = state.modelId?.let { t.persona(it) } ?: "",
         )
         return state
     }

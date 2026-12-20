@@ -25,7 +25,7 @@ if(NOT DEFINED ATOMIC_ENGINE_COMMIT)
     set(ATOMIC_ENGINE_COMMIT "unknown")
 endif()
 
-add_library(atomic_shim SHARED atomic_jni.cpp)
+add_library(atomic_shim SHARED atomic_jni.cpp colbert_jni.cpp)
 
 target_link_libraries(atomic_shim PRIVATE
     llama

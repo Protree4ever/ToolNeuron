@@ -5,6 +5,7 @@ import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dark.gguf_lib.ImageQuality
+import com.dark.tool_neuron.ctx.ContextStrategy
 import com.dark.tool_neuron.data.AppPreferences
 import com.dark.tool_neuron.data.SecurityManager
 import com.dark.tool_neuron.data.VerifyResult
@@ -16,6 +17,7 @@ import com.dark.tool_neuron.repo.ModelRepository
 import com.dark.tool_neuron.repo.RagManager
 import com.dark.tool_neuron.ui.icons.TnIcons
 import com.dark.tool_neuron.ui.screens.crash_report.CrashReportActivity
+import com.dark.tool_neuron.viewmodel.home_vm.ModelSessionManager
 import com.dark.tool_neuron.voice.VoiceModelManager
 import com.dark.tool_neuron.ui.screens.settings.model.SettingsChoiceOption
 import com.dark.tool_neuron.ui.screens.settings.model.SettingsDialog
@@ -47,6 +49,7 @@ class SettingsViewModel @Inject constructor(
     private val prefs: AppPreferences,
     private val voiceManager: VoiceModelManager,
     private val pluginExecutor: com.dark.plugin_exc.PluginExecutor,
+    private val modelSession: ModelSessionManager,
 ) : ViewModel() {
 
     private val _navEvents = MutableSharedFlow<String>(extraBufferCapacity = 1)
@@ -64,6 +67,8 @@ class SettingsViewModel @Inject constructor(
     private val _vlmImageQuality = MutableStateFlow(prefs.vlmImageQuality)
     private val _threadMode = MutableStateFlow(prefs.threadMode)
     private val _pluginOnnxEp = MutableStateFlow(prefs.pluginOnnxEp)
+    private val _contextStrategy = MutableStateFlow(prefs.contextStrategy)
+    private val _contextSize = MutableStateFlow(modelSession.contextSize.value)
     private val _installedPluginCount = pluginExecutor.registry.installed
     private val appVersion: String = resolveVersion()
 
@@ -83,6 +88,8 @@ class SettingsViewModel @Inject constructor(
         _threadMode,
         _pluginOnnxEp,
         _installedPluginCount,
+        _contextStrategy,
+        _contextSize,
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val models = values[0] as List<ModelInfo>
@@ -102,6 +109,8 @@ class SettingsViewModel @Inject constructor(
         @Suppress("UNCHECKED_CAST")
         val installedPlugins = values[14] as List<com.dark.plugin_exc.InstalledPlugin>
         val pluginCount = installedPlugins.size
+        val contextStrategy = values[15] as String
+        val contextSize = values[16] as Int
 
         SettingsState(
             sections = buildSections(
@@ -118,6 +127,8 @@ class SettingsViewModel @Inject constructor(
                 threadMode = threadMode,
                 pluginOnnxEp = pluginOnnxEp,
                 pluginCount = pluginCount,
+                contextStrategy = contextStrategy,
+                contextSize = contextSize,
             ),
             dialog = dialog,
             snackbarMessage = snackbar,
@@ -158,11 +169,13 @@ class SettingsViewModel @Inject constructor(
         threadMode: Int,
         pluginOnnxEp: String,
         pluginCount: Int,
+        contextStrategy: String,
+        contextSize: Int,
     ): List<SettingsSection> = listOf(
         chatAndRagSection(models, defaultEmbedding, ragSmartRerank, ragMultiQuery, ragDeepResearch),
         voiceSection(models, activeTts, activeStt),
         visionSection(vlmImageQuality),
-        modelSection(),
+        modelSection(contextStrategy, contextSize),
         performanceSection(threadMode),
         pluginsSection(pluginOnnxEp, pluginCount),
         privacySection(lockEnabled, panicPinSet),
@@ -170,7 +183,7 @@ class SettingsViewModel @Inject constructor(
         aboutSection(),
     )
 
-    private fun modelSection(): SettingsSection = SettingsSection(
+    private fun modelSection(contextStrategy: String, contextSize: Int): SettingsSection = SettingsSection(
         id = SECTION_MODEL,
         title = "Model",
         description = "Performance and per-model configuration.",
@@ -196,6 +209,55 @@ class SettingsViewModel @Inject constructor(
                 subtitle = "Encrypted Memory, Notes and Lore",
                 icon = TnIcons.Database,
                 onClick = { _navEvents.tryEmit(NavScreens.Tmp.route) },
+            ),
+            SettingsItem.Choice(
+                id = ID_CONTEXT_STRATEGY,
+                title = "Context strategy",
+                subtitle = "How chat history is managed when the context fills. Persona is always separate.",
+                icon = TnIcons.Database,
+                selectedKey = contextStrategy,
+                options = listOf(
+                    SettingsChoiceOption("FULL", "Full (never truncate)", "Keep every turn; stop at 85% and ask you to compact."),
+                    SettingsChoiceOption("SLIDING_WINDOW", "Sliding window", "Keep recent turns; mark what was omitted."),
+                    SettingsChoiceOption("SINK_WINDOW", "Sink + window", "Keep the opening turns plus recent ones."),
+                    SettingsChoiceOption("HARD_TRUNCATE", "Head + tail", "Keep the beginning and end; drop the middle."),
+                    SettingsChoiceOption("ROLLING_SUMMARY", "Rolling summary", "Keep compact summaries plus recent turns."),
+                    SettingsChoiceOption("RETRIEVAL", "Retrieval", "Recall relevant turns plus recent ones."),
+                    SettingsChoiceOption("HYBRID", "Hybrid (best)", "Summary + retrieval + recent turns + TMP."),
+                ),
+                onSelect = { key ->
+                    val v = ContextStrategy.from(key).name
+                    prefs.contextStrategy = v
+                    _contextStrategy.value = v
+                },
+            ),
+            SettingsItem.Choice(
+                id = ID_CONTEXT_SIZE,
+                title = "Context size",
+                subtitle = "Reloads the active model. Larger = more RAM; KV cache resets.",
+                icon = TnIcons.Cpu,
+                selectedKey = contextSize.toString(),
+                options = listOf(
+                    SettingsChoiceOption("2048", "2 048", "Tiny; fastest, least RAM."),
+                    SettingsChoiceOption("4096", "4 096", "Default balance."),
+                    SettingsChoiceOption("8192", "8 192", "More history; moderate RAM."),
+                    SettingsChoiceOption("16384", "16 384", "Long chats; needs a capable device."),
+                    SettingsChoiceOption("32768", "32 768", "Very long; only with a long-context model and free RAM."),
+                ),
+                onSelect = { key ->
+                    val n = key?.toIntOrNull()
+                    if (n != null) {
+                        viewModelScope.launch {
+                            _contextSize.value = n
+                            val ok = modelSession.resizeContext(n)
+                            _snackbar.value = if (ok) {
+                                "Context resized to $n"
+                            } else {
+                                "Could not resize context"
+                            }
+                        }
+                    }
+                },
             ),
         ),
     )
@@ -705,6 +767,8 @@ class SettingsViewModel @Inject constructor(
         private const val ID_RAG_DEEP_RESEARCH = "rag_deep_research"
         private const val ID_VLM_IMAGE_QUALITY = "vlm_image_quality"
         private const val ID_THREAD_MODE = "thread_mode"
+        private const val ID_CONTEXT_STRATEGY = "context_strategy"
+        private const val ID_CONTEXT_SIZE = "context_size"
         private const val ID_OPEN_PERFORMANCE = "open_performance"
         private const val ID_OPEN_MODEL_EDITOR = "open_model_editor"
         private const val ID_OPEN_CRASH_REPORTS = "open_crash_reports"

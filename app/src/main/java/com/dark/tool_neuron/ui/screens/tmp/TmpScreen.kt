@@ -38,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dark.tool_neuron.tmp.PinMode
@@ -104,6 +105,8 @@ private fun TmpBrowser(state: TmpUiState, viewModel: TmpViewModel) {
     var searchText by remember { mutableStateOf("") }
     var showModelPicker by remember { mutableStateOf(false) }
     var copyPath by remember { mutableStateOf<String?>(null) }
+    var showPersonaEditor by remember { mutableStateOf(false) }
+    var personaDraft by remember { mutableStateOf("") }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -123,6 +126,35 @@ private fun TmpBrowser(state: TmpUiState, viewModel: TmpViewModel) {
                     Text(state.modelId ?: "Select model")
                 }
             }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                CaptionText("Self (model-written, always on)")
+                Text(
+                    text = when {
+                        state.modelId == null -> "Select a model to see its persona."
+                        state.persona.isBlank() -> "No persona yet — the model can create one."
+                        else -> state.persona
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (state.persona.isNotBlank()) {
+                    CaptionText("~${(state.persona.length + 3) / 4} tokens · separate from the context window")
+                }
+            }
+            TextButton(
+                onClick = {
+                    personaDraft = state.persona
+                    showPersonaEditor = true
+                },
+                enabled = state.modelId != null,
+            ) { Text("View/Edit") }
         }
 
         Row(
@@ -261,6 +293,37 @@ private fun TmpBrowser(state: TmpUiState, viewModel: TmpViewModel) {
                 enabled = newName.isNotBlank(),
             ) { Text("New") }
         }
+    }
+
+    if (showPersonaEditor) {
+        AlertDialog(
+            onDismissRequest = { showPersonaEditor = false },
+            title = { Text("Self / persona") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = personaDraft,
+                        onValueChange = { personaDraft = it },
+                        modifier = Modifier.fillMaxWidth().height(220.dp),
+                    )
+                    CaptionText(
+                        "No size cap. The model rewrites this with tmp_self_update; " +
+                            "every version stays in history.",
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.savePersona(personaDraft)
+                        showPersonaEditor = false
+                    },
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPersonaEditor = false }) { Text("Cancel") }
+            },
+        )
     }
 
     if (showModelPicker) {
