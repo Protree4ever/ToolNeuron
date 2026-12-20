@@ -291,7 +291,7 @@ class TmpTools(
                 for ((partition, id) in sources) {
                     for (entry in list(partition, id)) {
                         val text = read(entry.path, 0L, Int.MAX_VALUE)
-                        if (total + text.length > 256_000) {
+                        if (total + text.length > 64_000) {
                             throw TmpException("TMP is too large to dump in one call; use tmp_list/tmp_read")
                         }
                         sb.append("<tmp_file path=\"").append(entry.path).append("\">\n")
