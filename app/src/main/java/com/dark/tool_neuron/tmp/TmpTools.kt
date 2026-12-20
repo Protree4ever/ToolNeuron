@@ -223,6 +223,64 @@ class TmpTools(
 
     fun quotaFor(partition: TmpPartition): TmpQuota? = quotas[partition]
 
+    /** Dispatches a model-issued `tmp_*` call and returns a JSON result. */
+    fun execute(name: String, argsJson: String, modelId: String? = null): String = runCatching {
+        when (name) {
+            "tmp_list" -> {
+                val partition = TmpToolJson.partition(argsJson, "partition", TmpPartition.MEMORY)
+                val files = list(partition, modelId).joinToString(",") { entryJson(it) }
+                """{"files":[$files]}"""
+            }
+            "tmp_read" -> {
+                val path = TmpToolJson.string(argsJson, "path") ?: throw TmpException("path is required")
+                val offset = TmpToolJson.int(argsJson, "offset")?.toLong() ?: 0L
+                val limit = TmpToolJson.int(argsJson, "limit") ?: 64 * 1024
+                """{"path":${TmpToolJson.quote(path)},"content":${TmpToolJson.quote(read(path, offset, limit))}}"""
+            }
+            "tmp_write" -> {
+                val partition = TmpToolJson.partition(argsJson, "partition", TmpPartition.MEMORY)
+                val path = TmpToolJson.string(argsJson, "path") ?: throw TmpException("path is required")
+                val content = TmpToolJson.string(argsJson, "content")
+                    ?: throw TmpException("content is required")
+                val mode = TmpToolJson.writeMode(argsJson, "mode", WriteMode.REPLACE)
+                entryJson(write(partition, modelId, path, content, mode))
+            }
+            "tmp_search" -> {
+                val query = TmpToolJson.string(argsJson, "query") ?: throw TmpException("query is required")
+                val partition = TmpToolJson.partition(argsJson, "partition", TmpPartition.MEMORY)
+                val limit = TmpToolJson.int(argsJson, "limit") ?: 10
+                val hits = search(query, partition, modelId, limit).joinToString(",") { hit ->
+                    """{"path":${TmpToolJson.quote(hit.path)},"line":${hit.line},"snippet":${TmpToolJson.quote(hit.snippet)}}"""
+                }
+                """{"hits":[$hits]}"""
+            }
+            "tmp_stat" -> {
+                val path = TmpToolJson.string(argsJson, "path") ?: throw TmpException("path is required")
+                val entry = stat(path)
+                if (entry == null) """{"found":false}""" else """{"found":true,${entryFields(entry)}}"""
+            }
+            "tmp_pin" -> {
+                val path = TmpToolJson.string(argsJson, "path") ?: throw TmpException("path is required")
+                val mode = TmpToolJson.pinMode(argsJson, "mode", PinMode.INDEX)
+                entryJson(pin(path, mode))
+            }
+            "tmp_trash" -> {
+                val path = TmpToolJson.string(argsJson, "path") ?: throw TmpException("path is required")
+                entryJson(trash(path))
+            }
+            else -> throw TmpException("unknown tool: $name")
+        }
+    }.getOrElse { """{"error":${TmpToolJson.quote(it.message ?: "tool error")}}""" }
+
+    private fun entryJson(entry: TmpEntry): String = "{${entryFields(entry)}}"
+
+    private fun entryFields(entry: TmpEntry): String =
+        "\"path\":" + TmpToolJson.quote(entry.path) +
+            ",\"size\":" + entry.size +
+            ",\"version\":" + entry.version +
+            ",\"pinned\":" + TmpToolJson.quote(entry.pinned.name.lowercase()) +
+            ",\"sha256\":" + TmpToolJson.quote(entry.sha256)
+
     /** Persist the keyword index (call on pause/background). */
     fun flushIndex() {
         index?.save()

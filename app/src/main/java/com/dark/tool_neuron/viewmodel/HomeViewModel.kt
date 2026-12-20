@@ -1002,6 +1002,7 @@ class HomeViewModel @Inject constructor(
         toolCallCoordinator.configureInference(
             webOn = _webSearchEnabled.value,
             userSystemPrompt = modelSession.userSystemPrompt.value,
+            userMessage = userText,
         )
 
         generationJob = viewModelScope.launch {

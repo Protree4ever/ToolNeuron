@@ -47,6 +47,9 @@ import com.dark.tn_security.TnStage
 import java.io.File
 import android.os.RemoteCallbackList
 import com.dark.tool_neuron.R
+import com.dark.tool_neuron.ctx.ContextAction
+import com.dark.tool_neuron.ctx.ContextGate
+import com.dark.tool_neuron.ctx.EngineDefaults
 import com.dark.tool_neuron.service.IGenerationCallback
 import com.dark.tool_neuron.service.IInferenceService
 import com.dark.tool_neuron.service.IModelLoadCallback
@@ -68,6 +71,9 @@ class InferenceService : Service() {
     private val engine = GGMLEngine()
     private val ragEngine = RAGEngine()
     private val ragLock = Any()
+
+    @Volatile
+    private var loadedContextSize = 4096
     private val ttsLock = Any()
     private val sttLock = Any()
     private var tts: OfflineTts? = null
@@ -364,6 +370,11 @@ class InferenceService : Service() {
 
                     if (engine.isLoaded) engine.unload()
                     val config = parseConfig(configJson)
+                    loadedContextSize = config.optInt("contextSize", 4096)
+                    Log.i(
+                        TAG,
+                        "policy: swaFull=${EngineDefaults.SWA_FULL} neverTruncate=${EngineDefaults.NEVER_TRUNCATE}",
+                    )
                     // Stash the user's thread-mode preference BEFORE load so the
                     // single apply_thread_mode that runs during ctx construction
                     // picks the right pool. Without this, load would build the
@@ -404,6 +415,7 @@ class InferenceService : Service() {
                 try {
                     if (engine.isLoaded) engine.unload()
                     val config = parseConfig(configJson)
+                    loadedContextSize = config.optInt("contextSize", 4096)
                     // See loadModel above — pre-set thread mode to avoid the
                     // post-load threadpool rebuild.
                     engine.setThreadMode(config.optInt("threadMode", 1))
@@ -446,6 +458,7 @@ class InferenceService : Service() {
         }
 
         override fun generateMultiTurn(messagesJson: String, maxTokens: Int, callback: IGenerationCallback) {
+            if (!ensureContextHeadroom(callback)) return
             collectFlow(engine.generateMultiTurnFlow(messagesJson, maxTokens), callback)
         }
 
@@ -1177,6 +1190,31 @@ class InferenceService : Service() {
     private fun parseConfig(json: String): JSONObject =
         if (json.isBlank()) JSONObject() else try { JSONObject(json) } catch (_: Exception) { JSONObject() }
 
+    /**
+     * D1: no sliding window and no silent truncation. The engine cannot grow
+     * its context after load, so once the cache is near full the turn is
+     * refused and the caller surfaces the reason to the user.
+     */
+    private fun ensureContextHeadroom(callback: IGenerationCallback): Boolean {
+        val decision = ContextGate.check(
+            usageFraction = engine.getContextUsage(),
+            contextSize = loadedContextSize,
+            freeBytes = readMemAvailableBytes(),
+        )
+        if (decision.action != ContextAction.BLOCK) return true
+
+        TnSecurity.withOp("generate") {
+            TnSecurity.error(
+                code = TnCode.CONTEXT_OVERFLOW,
+                stage = TnStage.PROMPT_EVAL,
+                module = TnModule.TN_SERVICE,
+                message = decision.reason,
+            )
+        }
+        safeCallback(callback) { it.onError(decision.reason) }
+        return false
+    }
+
     private fun applySamplingFromConfig(config: JSONObject) {
         if (config.has("temperature") || config.has("topK") || config.has("topP")) {
             engine.setSampling(
@@ -1197,13 +1235,9 @@ class InferenceService : Service() {
         }
         if (advanced.length() > 0) engine.updateSamplerParams(advanced.toString())
 
-        val nWindow = config.optInt("kvWindow", 0)
-        if (nWindow > 0) {
-            engine.setKvPolicy(
-                nSink = config.optInt("kvSink", 4),
-                nWindow = nWindow,
-                evictAtFull = config.optBoolean("kvEvictAtFull", true),
-            )
+        if (config.optInt("kvWindow", 0) > 0) {
+            // D1: a sliding window is never installed, even if a model config asks for one.
+            Log.w(TAG, "kvWindow ignored: sliding window is disabled for every model")
         }
 
         val system = config.optString("systemPrompt", "")

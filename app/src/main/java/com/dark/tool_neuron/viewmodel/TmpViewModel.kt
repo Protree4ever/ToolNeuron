@@ -1,17 +1,14 @@
 package com.dark.tool_neuron.viewmodel
 
-import android.content.Context
 import androidx.lifecycle.ViewModel
-import com.dark.tool_neuron.tmp.Argon2idDeriver
 import com.dark.tool_neuron.tmp.PinMode
 import com.dark.tool_neuron.tmp.TmpPartition
-import com.dark.tool_neuron.tmp.TmpSession
+import com.dark.tool_neuron.tmp.TmpRuntime
 import com.dark.tool_neuron.tmp.TmpUiState
 import com.dark.tool_neuron.model.ModelInfo
 import com.dark.tool_neuron.repo.ModelRepository
 import com.dark.tool_neuron.tmp.WriteMode
 import dagger.hilt.android.lifecycle.HiltViewModel
-import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,14 +16,11 @@ import javax.inject.Inject
 
 @HiltViewModel
 class TmpViewModel @Inject constructor(
-    @param:ApplicationContext context: Context,
+    runtime: TmpRuntime,
     modelRepo: ModelRepository,
 ) : ViewModel() {
 
-    private val session = TmpSession(
-        root = context.filesDir.toPath().resolve("TMP"),
-        deriver = Argon2idDeriver(),
-    )
+    private val session = runtime.session
 
     private val _state = MutableStateFlow(session.state)
     val state: StateFlow<TmpUiState> = _state.asStateFlow()

@@ -145,6 +145,13 @@ class TmpSession(
         return state
     }
 
+    fun toolsOrNull(): TmpTools? = tools
+
+    fun promptBlock(modelId: String?, userMessage: String, budgetTokens: Int = 1200): String {
+        val s = store ?: return ""
+        return TmpPromptBuilder(s, index).build(modelId, userMessage, budgetTokens).block
+    }
+
     fun flush() {
         tools?.flushIndex()
     }
