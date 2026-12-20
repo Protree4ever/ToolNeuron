@@ -110,6 +110,11 @@ fun AppTopBar(
             subtitle = "App info and legal",
         )
         NavScreens.Storage.route -> StorageTopBar(onBack = onBack)
+        NavScreens.Tmp.route -> SettingsTopBar(
+            onBack = onBack,
+            title = "TMP",
+            subtitle = "The Memory Path",
+        )
         NavScreens.ImageTask.route -> ImageTaskTopBar(onBack = onBack)
         NavScreens.ServerScreen.route -> ServerTopBar()
         NavScreens.PluginInstall.route -> PluginInstallTopBar(onBack = onBack)

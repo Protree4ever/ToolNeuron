@@ -109,6 +109,10 @@ private fun TmpBrowser(state: TmpUiState, viewModel: TmpViewModel) {
     var personaDraft by remember { mutableStateOf("") }
 
     Column(modifier = Modifier.fillMaxSize()) {
+        CaptionText(
+            text = "The full TMP is injected into the system prompt. Browse memory, notes, and lore below.",
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        )
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,

@@ -139,6 +139,12 @@ private val SETTINGS_LANDING_CARDS = listOf(
         icon = TnIcons.Sliders,
     ),
     LandingCard(
+        route = NavScreens.Tmp.route,
+        title = "TMP",
+        description = "The Memory Path — browse encrypted memory, notes, and lore",
+        icon = TnIcons.Database,
+    ),
+    LandingCard(
         route = NavScreens.SettingsPlugins.route,
         title = "Plugins",
         description = "ONNX execution provider, installed plugins",
