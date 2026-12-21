@@ -9,8 +9,8 @@ jobs:
   android_apk:
     runs-on: ubuntu-latest
     env:
-      NDK_VER: "26.3.11579264"
-      GRADLE_VER: "9.4.1"
+      NDK_VER: "28.2.13676358"
+      GRADLE_VER: "9.5.0"
 
     steps:
       - uses: actions/checkout@v4
@@ -22,11 +22,11 @@ jobs:
 
       - uses: android-actions/setup-android@v3
         with:
-          packages: 'platform-tools platforms;android-35 build-tools;35.0.0 ndk;26.3.11579264 cmake;3.31.4'
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;28.2.13676358 cmake;3.31.4'
 
       - uses: goto-bus-stop/setup-zig@v2
         with:
-          version: 0.13.0
+          version: 0.14.0
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -51,13 +51,13 @@ jobs:
             sed -i "s|gradle-.*-all.zip|gradle-${GRADLE_VER}-bin.zip|g" android/gradle/wrapper/gradle-wrapper.properties
             sed -i "s|gradle-.*-bin.zip|gradle-${GRADLE_VER}-bin.zip|g" android/gradle/wrapper/gradle-wrapper.properties
           fi
-          zig build-lib zig_core/src/main.zig -target aarch64-linux-android -mcpu=generic+v8_2a+dotprod+fullfp16+neon -dynamic -OReleaseFast -femit-bin=android/app/src/main/jniLibs/arm64-v8a/libzig_core.so
+          zig build-lib zig_core/src/main.zig -target aarch64-linux-android -mcpu=generic+v8_2a+dotprod+fullfp16+neon -dynamic -O ReleaseFast -femit-bin=android/app/src/main/jniLibs/arm64-v8a/libzig_core.so
           cd rust_core && ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VER" cargo ndk -t arm64-v8a -o ../android/app/src/main/jniLibs build --release && cd ..
 
       - name: Build & Package APK
         shell: bash
         env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/26.3.11579264
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
         run: |
           flutter pub get
           flutter build apk --release --target-platform android-arm64
