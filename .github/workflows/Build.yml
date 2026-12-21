@@ -1,4 +1,4 @@
-name: Build CBVault 5-Language APK (OPPO F19)
+name: Build OPPO F19 Release APK
 
 on:
   push:
@@ -6,44 +6,41 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-android:
+  android_apk:
     runs-on: ubuntu-latest
+    env:
+      NDK_VER: "26.3.11579264"
+      GRADLE_VER: "9.4.1"
 
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Android SDK & NDK r26d + CMake 3.31.4
-        uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0 ndk;26.3.11579264 cmake;3.31.4'
 
-      - name: Install Zig 0.13.0
-        uses: goto-bus-stop/setup-zig@v2
+      - uses: goto-bus-stop/setup-zig@v2
         with:
           version: 0.13.0
 
-      - name: Install Rust & aarch64-linux-android Target
-        uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
 
-      - name: Install cargo-ndk
-        run: cargo install cargo-ndk
+      - run: cargo install cargo-ndk
 
-      - name: Set up Flutter
-        uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@v2
         with:
-          channel: 'stable'
-          architecture: 'x64'
+          channel: stable
+          architecture: x64
 
-      - name: Initialize Missing Android Shell Files
+      - name: Setup Android & Compile Native Core
+        shell: bash
         run: |
           if [ ! -f "android/build.gradle.kts" ]; then
             flutter create --platforms=android --org=com.localvault .
@@ -51,29 +48,21 @@ jobs:
           fi
           mkdir -p android/app/src/main/jniLibs/arm64-v8a
           if [ -f "android/gradle/wrapper/gradle-wrapper.properties" ]; then
-            sed -i 's|gradle-.*-all.zip|gradle-9.1.0-all.zip|g' android/gradle/wrapper/gradle-wrapper.properties
-            sed -i 's|gradle-.*-bin.zip|gradle-9.1.0-bin.zip|g' android/gradle/wrapper/gradle-wrapper.properties
+            sed -i "s|gradle-.*-all.zip|gradle-${GRADLE_VER}-bin.zip|g" android/gradle/wrapper/gradle-wrapper.properties
+            sed -i "s|gradle-.*-bin.zip|gradle-${GRADLE_VER}-bin.zip|g" android/gradle/wrapper/gradle-wrapper.properties
           fi
+          zig build-lib zig_core/src/main.zig -target aarch64-linux-android -mcpu=generic+v8_2a+dotprod+fullfp16+neon -dynamic -OReleaseFast -femit-bin=android/app/src/main/jniLibs/arm64-v8a/libzig_core.so
+          cd rust_core && ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VER" cargo ndk -t arm64-v8a -o ../android/app/src/main/jniLibs build --release && cd ..
 
-      - name: Compile Zig Core (arm64-v8a)
-        run: zig build-lib zig_core/src/main.zig -target aarch64-linux-android -mcpu=generic+v8_2a+dotprod+fullfp16+neon -dynamic -OReleaseFast -femit-bin=android/app/src/main/jniLibs/arm64-v8a/libzig_core.so
-
-      - name: Compile Rust Core (arm64-v8a)
-        working-directory: rust_core
+      - name: Build & Package APK
+        shell: bash
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/26.3.11579264
-        run: cargo ndk -t arm64-v8a -o ../android/app/src/main/jniLibs build --release
+        run: |
+          flutter pub get
+          flutter build apk --release --target-platform android-arm64
 
-      - name: Get Flutter Dependencies
-        run: flutter pub get
-
-      - name: Build Release APK (arm64-v8a)
-        env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/26.3.11579264
-        run: flutter build apk --release --target-platform android-arm64
-
-      - name: Upload Ready-to-Install APK Artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: CBVault-OPPO-F19-arm64
           path: build/app/outputs/flutter-apk/app-release.apk
