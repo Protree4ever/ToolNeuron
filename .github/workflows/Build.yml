@@ -46,6 +46,10 @@ jobs:
             flutter create --platforms=android --org=com.localvault .
             rm -rf android/app/src/main/kotlin/com/localvault/localvault
           fi
+          # Restore full Android XML namespace & full Atomic Engine Git URL
+          sed -i 's|http://android.com"|http://android.com"|g' android/app/src/main/AndroidManifest.xml
+          sed -i 's|https://github.com$|https://github.com|g' android/app/src/main/cpp/CMakeLists.txt
+
           mkdir -p android/app/src/main/jniLibs/arm64-v8a
           if [ -f "android/gradle/wrapper/gradle-wrapper.properties" ]; then
             sed -i "s|gradle-.*-all.zip|gradle-${GRADLE_VER}-bin.zip|g" android/gradle/wrapper/gradle-wrapper.properties
