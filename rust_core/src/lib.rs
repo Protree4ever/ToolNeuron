@@ -2,7 +2,7 @@ use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 
 /// Deterministic 64-bit FNV-1a content hash for lossless deduplication and integrity verification
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn rust_hash_content(ptr: *const u8, len: usize) -> u64 {
     if ptr.is_null() || len == 0 {
         return 0;
@@ -18,7 +18,7 @@ pub extern "C" fn rust_hash_content(ptr: *const u8, len: usize) -> u64 {
 
 /// Safely extracts the first balanced JSON object `{...}` from a model's tool output
 /// without panicking on partial tokens or escaped quotes. Caller frees via `rust_free_string`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn rust_extract_balanced_json(raw_ptr: *const c_char) -> *mut c_char {
     if raw_ptr.is_null() {
         return std::ptr::null_mut();
@@ -69,7 +69,7 @@ pub extern "C" fn rust_extract_balanced_json(raw_ptr: *const c_char) -> *mut c_c
     std::ptr::null_mut()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn rust_free_string(ptr: *mut c_char) {
     if !ptr.is_null() {
         unsafe {
