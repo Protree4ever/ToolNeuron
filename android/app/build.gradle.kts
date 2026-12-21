@@ -1,21 +1,25 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
+    }
+}
+
 android {
     namespace = "com.localvault"
     compileSdk = 35
-    ndkVersion = "26.3.11579264"
+    ndkVersion = flutter.ndkVersion
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = "17"
     }
 
     defaultConfig {
@@ -26,22 +30,23 @@ android {
         versionName = "1.0.0"
 
         ndk {
-            // OPPO F19 (CPH2219, Snapdragon 665) native 64-bit ARM ABI only
-            abiFilters += listOf("arm64-v8a")
+            abiFilters.add("arm64-v8a")
         }
 
         externalNativeBuild {
             cmake {
-                cppFlags += listOf("-std=c++17", "-O3", "-march=armv8.2-a+dotprod+fp16", "-ffast-math")
-                cFlags += listOf("-O3", "-march=armv8.2-a+dotprod+fp16")
-                arguments += listOf(
-                    "-DANDROID_STL=c++_shared",
-                    "-DGGML_NATIVE=OFF",
-                    "-DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16",
-                    "-DLLAMA_BUILD_TESTS=OFF",
-                    "-DLLAMA_BUILD_EXAMPLES=OFF",
-                    "-DLLAMA_BUILD_SERVER=OFF",
-                    "-DBUILD_SHARED_LIBS=ON"
+                cppFlags.addAll(listOf("-std=c++17", "-O3", "-march=armv8.2-a+dotprod+fp16", "-ffast-math"))
+                cFlags.addAll(listOf("-O3", "-march=armv8.2-a+dotprod+fp16"))
+                arguments.addAll(
+                    listOf(
+                        "-DANDROID_STL=c++_shared",
+                        "-DGGML_NATIVE=OFF",
+                        "-DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16",
+                        "-DLLAMA_BUILD_TESTS=OFF",
+                        "-DLLAMA_BUILD_EXAMPLES=OFF",
+                        "-DLLAMA_BUILD_SERVER=OFF",
+                        "-DBUILD_SHARED_LIBS=ON"
+                    )
                 )
             }
         }
@@ -74,5 +79,5 @@ flutter {
 }
 
 dependencies {
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 }
