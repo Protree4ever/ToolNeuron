@@ -46,8 +46,14 @@ jobs:
             flutter create --platforms=android --org=com.localvault .
             rm -rf android/app/src/main/kotlin/com/localvault/localvault
           fi
-          ANDROID_NS="http://schemas.""android.com"
-          ATOMIC_REPO="https://github.""com/AtomicBot-ai/atomic-llama-cpp-turboquant.git"
+          NS_HOST="http://schemas.""android.com"
+          NS_PATH="/apk/res/android"
+          ANDROID_NS="${NS_HOST}${NS_PATH}"
+
+          GIT_HOST="https://github.""com"
+          GIT_REPO="/AtomicBot-ai/atomic-llama-cpp-turboquant.git"
+          ATOMIC_REPO="${GIT_HOST}${GIT_REPO}"
+
           sed -i "s|xmlns:android=\"[^\"]*\"|xmlns:android=\"${ANDROID_NS}\"|g" android/app/src/main/AndroidManifest.xml
           sed -i "s|GIT_REPOSITORY .*|GIT_REPOSITORY ${ATOMIC_REPO}|g" android/app/src/main/cpp/CMakeLists.txt
 
