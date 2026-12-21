@@ -1,4 +1,4 @@
-name: Build CBVault APK
+name: Build CBVault(2) APK
 
 on:
   push:
